@@ -206,7 +206,11 @@ export default function Login({ onAuth, site }) {
             </button>{' '}
             一键填入
           </div>
-          <div style={{ opacity: 0.75 }}>登录后请在设置中修改密码并开启两步验证</div>
+          <div style={{ opacity: 0.75 }}>登录后请在设置中修改默认用户名与密码，并开启两步验证</div>
+          <div style={{ opacity: 0.55, fontSize: 11, marginTop: 6 }}>
+            {site?.name || 'FileNest'}
+            {site?.version ? ` · v${site.version}` : ''}
+          </div>
         </div>
       ) : null}
     </div>

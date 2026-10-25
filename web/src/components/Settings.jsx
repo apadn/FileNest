@@ -24,12 +24,14 @@ function Section({ title, children }) {
 }
 
 export default function Settings({ open, onClose, user, site, onUserUpdate, onLogout, theme, setTheme }) {
-  const [step, setStep] = useState('idle'); // idle | setup | disable
+  const [step, setStep] = useState('idle'); // idle | setup | disable | username
   const [setupData, setSetupData] = useState(null);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [usernamePassword, setUsernamePassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -38,6 +40,8 @@ export default function Settings({ open, onClose, user, site, onUserUpdate, onLo
     setSetupData(null);
     setCode('');
     setPassword('');
+    setNewUsername('');
+    setUsernamePassword('');
     setError('');
   };
 
@@ -105,6 +109,23 @@ export default function Settings({ open, onClose, user, site, onUserUpdate, onLo
       setPassword('');
       setNewPassword('');
       setConfirmPassword('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeUsername = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api.changeUsername(newUsername.trim(), usernamePassword);
+      onUserUpdate(data.user);
+      toast('用户名已更新', 'success');
+      setNewUsername('');
+      setUsernamePassword('');
+      setStep('idle');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -208,6 +229,48 @@ export default function Settings({ open, onClose, user, site, onUserUpdate, onLo
             </button>
           </div>
         </div>
+      ) : step === 'username' ? (
+        <div style={{ marginTop: 12 }}>
+          <div className="modal-desc">
+            「admin」只是首次启动的初始用户名，改掉后别人就没法靠猜用户名来试探登录。修改后请用新用户名登录。
+          </div>
+          <div className="field">
+            <label>新用户名</label>
+            <input
+              className="input"
+              value={newUsername}
+              onChange={(event) => setNewUsername(event.target.value)}
+              placeholder="3-32 位字母、数字、下划线、点或短横线"
+              autoFocus
+              autoComplete="username"
+            />
+          </div>
+          <div className="field">
+            <label>当前密码</label>
+            <input
+              className="input"
+              type="password"
+              value={usernamePassword}
+              onChange={(event) => setUsernamePassword(event.target.value)}
+              placeholder="••••••••"
+              autoComplete="current-password"
+            />
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={reset} disabled={busy}>
+              返回
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={changeUsername}
+              disabled={busy || !newUsername.trim() || !usernamePassword}
+            >
+              {busy ? <span className="spinner" /> : <Check size={15} />}
+              保存用户名
+            </button>
+          </div>
+        </div>
       ) : (
         <div style={{ marginTop: 8 }}>
           <Section title="账户">
@@ -225,12 +288,22 @@ export default function Settings({ open, onClose, user, site, onUserUpdate, onLo
               >
                 <User size={22} />
               </div>
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{user?.username}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
                   {user?.role === 'admin' ? '管理员' : '普通用户'} · {site?.name || 'FileNest'}
                 </div>
               </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  reset();
+                  setStep('username');
+                }}
+              >
+                改用户名
+              </button>
             </div>
           </Section>
 
@@ -325,6 +398,19 @@ export default function Settings({ open, onClose, user, site, onUserUpdate, onLo
           <button type="button" className="btn danger block" onClick={onLogout}>
             退出登录
           </button>
+
+          <div
+            style={{
+              marginTop: 18,
+              textAlign: 'center',
+              fontSize: 11.5,
+              color: 'var(--text-3)',
+              letterSpacing: '0.02em',
+            }}
+          >
+            {site?.name || 'FileNest'}
+            {site?.version ? ` · v${site.version}` : ''}
+          </div>
         </div>
       )}
     </Modal>

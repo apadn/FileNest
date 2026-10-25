@@ -91,6 +91,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const [pullDistance, setPullDistance] = useState(0);
 
   const fileInput = useRef(null);
+  const searchInputRef = useRef(null);
   const dirInput = useRef(null);
   const abortMap = useRef(new Map());
   const dragCounter = useRef(0);
@@ -662,7 +663,22 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
           <ArrowUp size={17} />
           上级目录
         </button>
-        <button type="button" className="nav-item" onClick={() => setSearchOpen(true)}>
+        <button
+          type="button"
+          className="nav-item"
+          onClick={() => {
+            if (isMobile) {
+              setSearchOpen(true);
+              return;
+            }
+            // 桌面端搜索框常驻顶栏：聚焦并把光标定位进去，避免点了没反应
+            if (searchInputRef.current) {
+              setSearchOpen(true);
+              searchInputRef.current.focus();
+              searchInputRef.current.select();
+            }
+          }}
+        >
           <Search size={17} />
           搜索
         </button>
@@ -705,6 +721,18 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
             <LogOut size={17} />
             退出登录
           </button>
+
+          <div
+            style={{
+              padding: '8px 12px 0',
+              fontSize: 11,
+              color: 'var(--text-3)',
+              opacity: 0.75,
+              letterSpacing: '0.02em',
+            }}
+          >
+            {site?.version ? `v${site.version}` : ''}
+          </div>
         </div>
       </aside>
 
@@ -773,6 +801,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                 <div className="search-field">
                   <Search size={15} style={{ color: 'var(--text-3)', flex: '0 0 auto' }} />
                   <input
+                    ref={searchInputRef}
                     value={keyword}
                     onChange={(event) => {
                       setKeyword(event.target.value);

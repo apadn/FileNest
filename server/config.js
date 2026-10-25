@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+
+/* 版本号唯一来源：package.json */
+const pkg = (() => {
+  try {
+    return require('../package.json');
+  } catch {
+    return { version: '0.0.0' };
+  }
+})();
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const FILES_DIR = path.resolve(process.env.FILES_DIR || path.join(DATA_DIR, 'files'));
@@ -34,6 +46,7 @@ function int(value, fallback) {
 }
 
 export const config = {
+  version: pkg.version || '0.0.0',
   port: int(process.env.PORT, 8080),
   host: process.env.HOST || '0.0.0.0',
   dataDir: DATA_DIR,

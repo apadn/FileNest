@@ -96,6 +96,11 @@ export const api = {
   me: () => request('/api/auth/me'),
   changePassword: (currentPassword, newPassword) =>
     request('/api/auth/password', { method: 'POST', body: { currentPassword, newPassword } }),
+  changeUsername: async (username, password) => {
+    const data = await request('/api/auth/username', { method: 'POST', body: { username, password } });
+    if (data?.token) setToken(data.token);
+    return data;
+  },
   setup2fa: () => request('/api/auth/2fa/setup', { method: 'POST' }),
   enable2fa: (code) => request('/api/auth/2fa/enable', { method: 'POST', body: { code } }),
   disable2fa: (payload) => request('/api/auth/2fa/disable', { method: 'POST', body: payload }),

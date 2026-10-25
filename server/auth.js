@@ -96,7 +96,7 @@ function verifyTotp(secretBase32, username, token) {
 /* ---------- 路由 ---------- */
 router.get('/config', (req, res) => {
   res.json({
-    site: { name: config.siteName, allowRegistration: config.allowRegistration },
+    site: { name: config.siteName, allowRegistration: config.allowRegistration, version: config.version },
     hasUsers: users.count() > 0,
   });
 });
@@ -146,7 +146,7 @@ router.post('/register', async (req, res, next) => {
 router.get('/me', requireAuth, (req, res) => {
   res.json({
     user: publicUser(req.user),
-    site: { name: config.siteName, allowRegistration: config.allowRegistration },
+    site: { name: config.siteName, allowRegistration: config.allowRegistration, version: config.version },
     hasOtherUsers: users.count() > 1,
   });
 });
@@ -160,6 +160,34 @@ router.post('/password', requireAuth, async (req, res, next) => {
     if (String(newPassword || '').length < 4) return res.status(400).json({ error: '新密码至少 4 位' });
     await users.update(req.user.id, { passwordHash: await hashPassword(String(newPassword)) });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* 修改用户名：默认 admin 只是初始值，可随时换成自己的名字，避免被猜到 */
+router.post('/username', requireAuth, async (req, res, next) => {
+  try {
+    const { username, password } = req.body || {};
+    if (!(await checkPassword(String(password || ''), req.user.passwordHash))) {
+      return res.status(400).json({ error: '当前密码不正确' });
+    }
+    const name = String(username || '').trim();
+    if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(name)) {
+      return res.status(400).json({ error: '用户名需为 3-32 位字母、数字、下划线、点或短横线' });
+    }
+    if (name.toLowerCase() === req.user.username.toLowerCase()) {
+      return res.status(400).json({ error: '新用户名与当前用户名相同' });
+    }
+    const existing = users.findByName(name);
+    if (existing && existing.id !== req.user.id) {
+      return res.status(409).json({ error: '该用户名已被占用' });
+    }
+    const updated = await users.update(req.user.id, { username: name });
+    // 用户名变了，重签 token，避免旧 token 内的 name 与实际不一致
+    const token = issueToken(updated);
+    res.cookie?.('fn_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 864e5 });
+    res.json({ ok: true, token, user: publicUser(updated) });
   } catch (err) {
     next(err);
   }

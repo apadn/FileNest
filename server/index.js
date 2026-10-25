@@ -19,7 +19,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false, limit: '2mb' }));
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, version: '1.1.0', uptime: Math.round(process.uptime()) });
+  res.json({ ok: true, version: config.version, uptime: Math.round(process.uptime()) });
 });
 
 app.use('/api/auth', authRouter);
