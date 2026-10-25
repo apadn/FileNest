@@ -500,6 +500,11 @@ input {
   background: var(--blue-soft);
   box-shadow: 0 0 0 1px var(--blue) inset;
 }
+/* 桌面端单击高亮：只有描边，不填充、不带勾选圈 */
+.card.focused {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue) inset;
+}
 .card-thumb {
   width: 100%;
   height: 74px;
@@ -559,6 +564,10 @@ input {
 }
 .row.selected {
   background: var(--blue-soft);
+}
+.row.focused {
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--blue);
 }
 .row-icon {
   flex: 0 0 34px;
@@ -850,6 +859,155 @@ input {
 }
 .modal-actions.stack {
   flex-direction: column-reverse;
+}
+
+/* ---------------- 目录选择器 ---------------- */
+.picker-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 14px 0 10px;
+  font-size: 12.5px;
+  min-height: 22px;
+}
+.picker-sep {
+  color: var(--text-3);
+  flex: 0 0 auto;
+}
+.picker-crumb {
+  border: 0;
+  background: none;
+  padding: 3px 6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-crumb:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.picker-crumb.active {
+  color: var(--blue);
+  font-weight: 600;
+}
+.picker-list {
+  height: min(46vh, 320px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 4px;
+}
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.12s var(--ease);
+}
+.picker-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.picker-item.blocked {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.picker-icon {
+  flex: 0 0 auto;
+  color: var(--blue);
+}
+.picker-up .picker-icon {
+  color: var(--text-3);
+}
+.picker-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-go {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+.picker-tag {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.picker-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 90px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.picker-new {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.picker-new .input {
+  height: 38px;
+  font-size: 13.5px;
+}
+.picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-3);
+  min-height: 18px;
+}
+.picker-path {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.picker-warn {
+  flex: 0 0 auto;
+  color: var(--danger, #d70015);
+}
+.picker-newbtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 3px 6px;
+  margin-right: -6px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--blue);
+  cursor: pointer;
+}
+.picker-newbtn:hover:not(:disabled) {
+  background: var(--blue-soft);
+}
+.picker-newbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.picker-foot + .modal-actions {
+  margin-top: 12px;
 }
 
 .field {

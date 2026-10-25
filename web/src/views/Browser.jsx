@@ -31,6 +31,7 @@ import {
 import { formatBytes, useIsMobile, useLongPress } from '../utils.js';
 import { FileCard, FileRow } from '../components/FileItem.jsx';
 import { ActionSheet, ConfirmDialog, ContextMenu, Modal, toast } from '../components/Common.jsx';
+import FolderPicker from '../components/FolderPicker.jsx';
 import { TaskDock, UploadDock } from '../components/TaskDock.jsx';
 import Preview from '../components/Preview.jsx';
 import Settings from '../components/Settings.jsx';
@@ -69,6 +70,8 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const [view, setView] = useState(() => localStorage.getItem(VIEW_KEY) || 'grid');
   const [selected, setSelected] = useState(() => new Set());
   const [selectMode, setSelectMode] = useState(false);
+  const [focused, setFocused] = useState(null);
+  const [transfer, setTransfer] = useState(null);
   const anchorRef = useRef(null);
   const [menu, setMenu] = useState(null);
   const [sheetEntry, setSheetEntry] = useState(null);
@@ -142,6 +145,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     setKeyword('');
     setSelectMode(false);
     setSelected(new Set());
+    setFocused(null);
     anchorRef.current = null;
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, []);
@@ -194,14 +198,14 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     [data.entries, selected]
   );
 
-  const handleSelect = useCallback((entry, event, keepOnly = false) => {
-    setSelected((current) => {
-      const next = new Set(current);
-
-      // 右键菜单：只保留这一项
+  const handleSelect = useCallback(
+    (entry, event, keepOnly = false) => {
+      // 右键：仅高亮当前项；若该项已在多选集合内则保留集合
       if (keepOnly) {
+        setFocused(entry.path);
         anchorRef.current = entry.path;
-        return new Set([entry.path]);
+        setSelected((current) => (current.has(entry.path) ? current : new Set()));
+        return;
       }
 
       // Shift 连选（桌面）
@@ -211,28 +215,38 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
         const to = list.findIndex((item) => item.path === entry.path);
         if (from >= 0 && to >= 0) {
           const [start, end] = from < to ? [from, to] : [to, from];
+          const next = new Set();
           for (let index = start; index <= end; index += 1) next.add(list[index].path);
-          return next;
+          setFocused(null);
+          setSelected(next);
+          return;
         }
       }
 
-      // 选择模式 / Cmd / Ctrl：点击即切换
-      const additive = selectMode || event?.metaKey || event?.ctrlKey;
-      if (additive) {
-        if (next.has(entry.path)) next.delete(entry.path);
-        else next.add(entry.path);
+      // 多选模式 或 Cmd/Ctrl 组合键：点击即切换勾选
+      if (selectMode || event?.metaKey || event?.ctrlKey) {
+        setFocused(null);
         anchorRef.current = entry.path;
-        return next;
+        setSelected((current) => {
+          const next = new Set(current);
+          if (next.has(entry.path)) next.delete(entry.path);
+          else next.add(entry.path);
+          return next;
+        });
+        return;
       }
 
+      // 桌面端普通单击：只高亮这一项，不进入多选
+      setFocused(entry.path);
       anchorRef.current = entry.path;
-      if (next.size === 1 && next.has(entry.path)) return next;
-      return new Set([entry.path]);
-    });
-  }, [data.entries, selectMode]);
+      setSelected(new Set());
+    },
+    [data.entries, selectMode]
+  );
 
   const enterSelectMode = useCallback((entry) => {
     setSelectMode(true);
+    setFocused(null);
     setMenu(null);
     setSheetEntry(null);
     if (entry) {
@@ -244,6 +258,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const exitSelectMode = useCallback(() => {
     setSelectMode(false);
     setSelected(new Set());
+    setFocused(null);
     anchorRef.current = null;
   }, []);
 
@@ -467,51 +482,41 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     });
   };
 
-  const doMove = (entries) => {
-    if (!entries.length) return;
-    setDialog({
-      type: 'move',
-      title: '移动到',
-      label: '目标文件夹路径',
-      value: path,
-      hint: '例如 /photos 或 /photos/2024，留空表示根目录',
-      confirmText: '移动',
-      onSubmit: async (value) => {
-        const target = value.trim() || '/';
-        const result = await api.move(entries.map((entry) => entry.path), target);
-        if (result.skipped) toast('这些项目已经在目标文件夹里了', 'info');
-        else {
-          toast('已在后台开始移动', 'success');
-          setDismissedTasks(false);
-        }
-        setSelected(new Set());
-        setSelectMode(false);
-        load(path, { silent: true });
-      },
-    });
-  };
-
-  const doCopy = async (entry) => {
-    try {
-      await api.copy([entry.path], path);
-      toast('已在后台开始复制', 'success');
-      setDismissedTasks(false);
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  };
-
-  const doCopyMany = async (entries) => {
-    const list = entries.filter(Boolean);
+  /* 复制 / 移动：先弹目录选择器，再执行 */
+  const requestTransfer = (mode, entries) => {
+    const list = (entries || []).filter(Boolean);
     if (!list.length) return;
-    try {
-      await api.copy(list.map((entry) => entry.path), path);
+    setTransfer({ mode, entries: list });
+  };
+
+  const runTransfer = async (target) => {
+    if (!transfer) return;
+    const list = transfer.entries;
+    const paths = list.map((entry) => entry.path);
+    if (transfer.mode === 'move') {
+      const result = await api.move(paths, target);
+      if (result.skipped) {
+        toast('这些项目已经在目标文件夹里了', 'info');
+      } else {
+        toast('已在后台开始移动', 'success');
+        setDismissedTasks(false);
+      }
+    } else {
+      await api.copy(paths, target);
       toast(`已在后台开始复制 ${list.length} 项`, 'success');
       setDismissedTasks(false);
-    } catch (err) {
-      toast(err.message, 'error');
     }
+    setSelected(new Set());
+    setSelectMode(false);
+    setFocused(null);
+    anchorRef.current = null;
+    load(path, { silent: true });
+    api.storage().then(setStorage).catch(() => {});
   };
+
+  const doMove = (entries) => requestTransfer('move', entries);
+  const doCopyMany = (entries) => requestTransfer('copy', entries);
+  const doCopy = (entry) => requestTransfer('copy', [entry]);
 
   const doExtract = async (entry, sameFolder) => {
     try {
@@ -585,7 +590,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     items.push({ sep: true });
     items.push({ label: '重命名', icon: <Pencil size={15} />, onClick: () => doRename(entry) });
     items.push({ label: '移动到…', icon: <Move size={15} />, onClick: () => doMove([entry]) });
-    items.push({ label: '创建副本', icon: <Copy size={15} />, onClick: () => doCopy(entry) });
+    items.push({ label: '复制到…', icon: <Copy size={15} />, onClick: () => doCopy(entry) });
     if (!selectMode) {
       items.push({ sep: true });
       items.push({ label: '多选…', icon: <Check size={15} />, onClick: () => enterSelectMode(entry) });
@@ -869,7 +874,11 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
           }}
           onClick={(event) => {
             // 点空白处清空选择；但多选横幅 / 工具条内部的点击不能触发清空
-            if (!event.target.closest?.('.card, .row, .selbanner, .selbar, .toolbar')) setSelected(new Set());
+            if (!event.target.closest?.('.card, .row, .selbanner, .selbar, .toolbar')) {
+              setSelected(new Set());
+              setFocused(null);
+              anchorRef.current = null;
+            }
           }}
         >
           {pullDistance > 0 || refreshing ? (
@@ -902,7 +911,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                 disabled={selected.size === 0}
                 onClick={() => doMove(selectedEntries)}
               >
-                移动
+                移动…
               </button>
               <button
                 type="button"
@@ -910,7 +919,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                 disabled={selected.size === 0}
                 onClick={() => doCopyMany(selectedEntries)}
               >
-                复制
+                复制…
               </button>
               <button
                 type="button"
@@ -982,6 +991,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                   key={entry.path}
                   entry={entry}
                   selected={selected.has(entry.path)}
+                  focused={focused === entry.path}
                   selectMode={selectMode}
                   isMobile={isMobile}
                   onOpen={openEntry}
@@ -997,6 +1007,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                   key={entry.path}
                   entry={entry}
                   selected={selected.has(entry.path)}
+                  focused={focused === entry.path}
                   selectMode={selectMode}
                   isMobile={isMobile}
                   onOpen={openEntry}
@@ -1163,6 +1174,26 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
         ) : null}
       </Modal>
 
+      <FolderPicker
+        open={Boolean(transfer)}
+        title={
+          transfer
+            ? transfer.mode === 'move'
+              ? `移动 ${transfer.entries.length} 项到…`
+              : `复制 ${transfer.entries.length} 项到…`
+            : ''
+        }
+        confirmText={transfer?.mode === 'move' ? '移动到这里' : '复制到这里'}
+        initialPath={path}
+        excludePaths={
+          transfer && transfer.mode === 'move'
+            ? transfer.entries.filter((entry) => entry.isDir).map((entry) => entry.path)
+            : []
+        }
+        onClose={() => setTransfer(null)}
+        onConfirm={runTransfer}
+      />
+
       <input ref={fileInput} type="file" multiple hidden onChange={onFileInput} />
       <input
         ref={dirInput}
@@ -1184,7 +1215,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
         onClick: () => doCompress(selectedEntries),
       },
       { label: '移动到…', icon: <Move size={15} />, onClick: () => doMove(selectedEntries) },
-      { label: `复制 ${selected.size} 项`, icon: <Copy size={15} />, onClick: () => doCopyMany(selectedEntries) },
+      { label: `复制 ${selected.size} 项到…`, icon: <Copy size={15} />, onClick: () => doCopyMany(selectedEntries) },
       {
         label: selected.size === entries.length ? '取消全选' : `全选（${entries.length} 项）`,
         icon: <Check size={15} />,

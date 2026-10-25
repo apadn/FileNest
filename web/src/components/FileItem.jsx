@@ -56,12 +56,12 @@ function Tick({ selected }) {
   );
 }
 
-export const FileCard = memo(function FileCard({ entry, selected, selectMode, isMobile, ...handlers }) {
+export const FileCard = memo(function FileCard({ entry, selected, focused, selectMode, isMobile, ...handlers }) {
   const bind = useItemHandlers(entry, { ...handlers, isMobile, selectMode });
 
   return (
     <div
-      className={`card${selected ? ' selected' : ''}${selectMode ? ' selecting' : ''}`}
+      className={`card${selected ? ' selected' : ''}${focused ? ' focused' : ''}${selectMode ? ' selecting' : ''}`}
       {...bind}
       role="button"
       tabIndex={0}
@@ -86,12 +86,12 @@ export const FileCard = memo(function FileCard({ entry, selected, selectMode, is
   );
 });
 
-export const FileRow = memo(function FileRow({ entry, selected, selectMode, isMobile, ...handlers }) {
+export const FileRow = memo(function FileRow({ entry, selected, focused, selectMode, isMobile, ...handlers }) {
   const bind = useItemHandlers(entry, { ...handlers, isMobile, selectMode });
 
   return (
     <div
-      className={`row${selected ? ' selected' : ''}${selectMode ? ' selecting' : ''}`}
+      className={`row${selected ? ' selected' : ''}${focused ? ' focused' : ''}${selectMode ? ' selecting' : ''}`}
       {...bind}
       role="button"
       tabIndex={0}
