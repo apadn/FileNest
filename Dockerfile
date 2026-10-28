@@ -1,4 +1,5 @@
-# syntax=docker/dockerfile:1
+# 多阶段构建：前端构建 → 生产依赖 → 精简运行镜像
+# 不使用 # syntax=docker/dockerfile:1：避免构建时去拉 BuildKit 前端镜像（离线/内网环境更友好）
 
 # ---------------- 1. 构建前端 ----------------
 FROM node:22-alpine AS web-builder

@@ -45,6 +45,24 @@ function int(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** '7d' / '12h' / '3600s' / '30m' → 毫秒，用于 cookie maxAge 与 TOKEN_TTL 保持一致 */
+function ttlToMs(value, fallbackMs) {
+  const match = /^(\d+)\s*([smhd])$/i.exec(String(value || '').trim());
+  if (!match) return fallbackMs;
+  const n = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const factor = { s: 1000, m: 60e3, h: 3600e3, d: 864e5 }[unit] || 1000;
+  return n * factor;
+}
+
+const tokenTtl = process.env.TOKEN_TTL || '7d';
+
+/* 上传/解压的体积护栏：0 表示不限制 */
+function mb(value, fallbackMb) {
+  const n = int(value, fallbackMb);
+  return n > 0 ? n * 1024 * 1024 : 0;
+}
+
 export const config = {
   version: pkg.version || '0.0.0',
   port: int(process.env.PORT, 8080),
@@ -53,13 +71,20 @@ export const config = {
   filesDir: FILES_DIR,
   distDir: DIST_DIR,
   jwtSecret: readOrCreateSecret(),
-  tokenTtl: process.env.TOKEN_TTL || '7d',
-  allowRegistration: bool(process.env.ALLOW_REGISTRATION, true),
-  maxUploadBytes: int(process.env.MAX_UPLOAD_MB, 0) > 0 ? int(process.env.MAX_UPLOAD_MB, 0) * 1024 * 1024 : 0,
+  tokenTtl,
+  tokenTtlMs: ttlToMs(tokenTtl, 7 * 864e5),
+  /* 单用户设计：默认关闭自助注册。开启后新账户角色为 user，仅能登录，没有文件权限 */
+  allowRegistration: bool(process.env.ALLOW_REGISTRATION, false),
+  /* 默认单文件 2GB 上限，避免任意请求写满磁盘 */
+  maxUploadBytes: mb(process.env.MAX_UPLOAD_MB, 2048),
   maxConcurrentTasks: Math.max(1, int(process.env.MAX_CONCURRENT_TASKS, 2)),
   maxTextPreview: 512 * 1024,
   maxSearchResults: 500,
-  trustProxy: bool(process.env.TRUST_PROXY, true),
+  /* 解压炸弹护栏：解压后总字节与条目数上限 */
+  maxExtractBytes: mb(process.env.MAX_EXTRACT_MB, 102400),
+  maxExtractEntries: Math.max(1, int(process.env.MAX_EXTRACT_ENTRIES, 200000)),
+  /* 只有部署在反向代理之后才应开启；默认 false，否则客户端可伪造 X-Forwarded-For 绕过限速 */
+  trustProxy: bool(process.env.TRUST_PROXY, false),
   defaultUser: { username: 'admin', password: 'admin' },
   siteName: process.env.SITE_NAME || 'FileNest',
 };

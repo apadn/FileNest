@@ -21,7 +21,7 @@
 | 目标目录选择器 | 复制/移动不再手填路径：弹出目录树逐级浏览，底部显示当前路径，可就地新建文件夹；移动时源目录及子目录自动置灰，避免移入自身 |
 | 空闲自动登出 | 登录后 10 分钟无任何操作（鼠标/键盘/滚轮/触摸）自动退出登录，适合挂在公网的实例 |
 | 苹果风设计 | SF 字体栈、毛玻璃、弹簧缓动、跟随系统的深浅色，网格/列表双视图 |
-| 账号体系 | 注册/登录、bcrypt 密码哈希、JWT 会话、登录限速；默认 `admin / admin`。**用户名可在设置里改成任意名字**，不锁定为 admin，避免被人猜到登录名 |
+| 账号体系 | 登录、bcrypt 密码哈希、JWT 会话、登录限速；默认 `admin / admin`。**单用户设计，自助注册默认关闭**；用户名可在设置里改成任意名字，不锁定为 admin，避免被人猜到登录名 |
 | 两步验证 | 标准 TOTP（Google Authenticator、1Password、微软验证器等），绑定二维码 |
 | 预览 | 图片、视频（支持 Range 拖动进度）、音频、文本/代码、PDF |
 | 其他 | 递归搜索、重命名、移动、复制、新建目录、存储用量、断点续传下载 |
@@ -64,10 +64,10 @@ docker run -d --name filenest \
 验证镜像架构：
 
 ```bash
-docker inspect <你的用户名>/filenest:1.2.0 --format '{{.Os}}/{{.Architecture}}'
+docker inspect <你的用户名>/filenest:1.3.0 --format '{{.Os}}/{{.Architecture}}'
 # linux/amd64
 
-docker run --rm --entrypoint sh <你的用户名>/filenest:1.2.0 -c 'uname -m'
+docker run --rm --entrypoint sh <你的用户名>/filenest:1.3.0 -c 'uname -m'
 # x86_64
 ```
 
@@ -84,11 +84,11 @@ docker run --rm --entrypoint sh <你的用户名>/filenest:1.2.0 -c 'uname -m'
 docker login -u <你的用户名>
 
 # 2. 打标签（版本号建议与 package.json 一致）
-docker tag filenest:latest <你的用户名>/filenest:1.2.0
+docker tag filenest:latest <你的用户名>/filenest:1.3.0
 docker tag filenest:latest <你的用户名>/filenest:latest
 
 # 3. 推送
-docker push <你的用户名>/filenest:1.2.0
+docker push <你的用户名>/filenest:1.3.0
 docker push <你的用户名>/filenest:latest
 ```
 
@@ -107,7 +107,7 @@ docker run -d --name filenest -p 8080:8080 \
 > ```bash
 > docker buildx create --name fnbuilder --use
 > docker buildx build --platform linux/amd64,linux/arm64 \
->   -t <你的用户名>/filenest:1.2.0 -t <你的用户名>/filenest:latest \
+>   -t <你的用户名>/filenest:1.3.0 -t <你的用户名>/filenest:latest \
 >   --push .
 > ```
 >
@@ -115,15 +115,15 @@ docker run -d --name filenest -p 8080:8080 \
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.2.0-linux-amd64.tar`（约 65 MB）是 `docker save` 的产物，含 `filenest:latest` 与 `filenest:1.2.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
+`release/filenest-1.3.0-linux-amd64.tar`（约 65 MB）是 `docker save` 的产物，含 `filenest:latest` 与 `filenest:1.3.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
 
 ```bash
-# 导入（会得到 filenest:latest 和 filenest:1.2.0）
-docker load -i filenest-1.2.0-linux-amd64.tar
+# 导入（会得到 filenest:latest 和 filenest:1.3.0）
+docker load -i filenest-1.3.0-linux-amd64.tar
 
 # 按需改名后推送
-docker tag filenest:1.2.0 <你的用户名>/filenest:1.2.0
-docker push <你的用户名>/filenest:1.2.0
+docker tag filenest:1.3.0 <你的用户名>/filenest:1.3.0
+docker push <你的用户名>/filenest:1.3.0
 ```
 
 > 归档是 Docker 29 导出的 OCI 格式（`blobs/sha256/...` + `manifest.json`），`docker load` 需要 Docker 23+；更老的 Docker 请重新 `docker build`。归档内的 layer 已经是 gzip 压缩的 blob，再在外层 gzip 几乎不减小体积（65 MB → 64 MB），不必多此一举。
@@ -156,10 +156,13 @@ services:
 | `DATA_DIR` | `/data` | 账号、JWT 密钥等应用数据 |
 | `FILES_DIR` | `$DATA_DIR/files` | 文件根目录 |
 | `SITE_NAME` | `FileNest` | 页面标题 |
-| `ALLOW_REGISTRATION` | `true` | 是否开放注册 |
-| `MAX_UPLOAD_MB` | `0`（不限） | 单文件上传上限 |
+| `ALLOW_REGISTRATION` | `false` | 是否开放自助注册。**本站为单用户设计**：注册出来的账户只有 `user` 角色，能登录但没有文件读写权限 |
+| `MAX_UPLOAD_MB` | `2048` | 单文件上传上限，`0` 表示不限制 |
+| `MAX_EXTRACT_MB` | `102400` | 单个压缩包解压后的总体积上限（100 GB），防 zip 炸弹 |
+| `MAX_EXTRACT_ENTRIES` | `200000` | 单个压缩包解压后的条目数上限 |
 | `MAX_CONCURRENT_TASKS` | `2` | 后台解压/压缩并发数 |
-| `TOKEN_TTL` | `7d` | 登录有效期 |
+| `TRUST_PROXY` | `false` | 只有部署在 Nginx/Caddy 之后才设为 `true`，否则客户端可用 `X-Forwarded-For` 伪造来源绕过登录限速 |
+| `TOKEN_TTL` | `7d` | 登录有效期（cookie 与 JWT 同步） |
 | `PUID` / `PGID` | `1000` | 容器运行用户（避免挂载目录权限问题） |
 | `TZ` | `Asia/Shanghai` | 时区 |
 
@@ -169,9 +172,25 @@ services:
 
 1. **首次登录后立刻修改 `admin` 密码**（设置 → 修改密码）。
 2. **开启两步验证**（设置 → 两步验证 → 启用，扫码即可）。
-3. 不再需要注册时把 `ALLOW_REGISTRATION` 设为 `false`。
-4. 通过公网访问请置于 HTTPS 反向代理之后（Nginx / Caddy / Traefik）。
-5. 登录接口有基础限速（10 分钟内 8 次失败后暂时锁定）。
+3. **把用户名也改掉**（设置 → 改用户名），避免别人直接猜 `admin`。
+4. 自助注册默认已关闭；确需临时开放，用 `ALLOW_REGISTRATION=true` 启动，用完即关。
+5. 通过公网访问请置于 **HTTPS 反向代理**之后（Nginx / Caddy / Traefik），并同时设置 `TRUST_PROXY=true`，让限速取到真实 IP。
+6. 登录接口有频率限制（10 分钟内 8 次失败后暂时锁定），改密码/改用户名/关 2FA 也有独立限速。
+
+### 已做的安全加固（v1.3.0）
+
+| 项 | 处理方式 |
+| --- | --- |
+| 越权读写文件 | 文件与任务接口要求 `admin` 角色；注册默认关闭 |
+| `/raw` 同源执行上传文件（存储型 XSS） | 只有图片/音视频/PDF 内联，SVG 内联但附加 `CSP: sandbox`，HTML/XML/JS 一律 `attachment` + `Content-Type: application/octet-stream` |
+| 缺少安全响应头 | 全局 `nosniff` / `X-Frame-Options` / `Referrer-Policy` / 基础 CSP |
+| 登录限速被 `X-Forwarded-For` 绕过 | `TRUST_PROXY` 默认 `false`，默认只认真实 socket 地址 |
+| 用户名枚举（响应时间差 40 倍） | 用户不存在时也执行一次等价 bcrypt 比对 |
+| 目录内软链接越界读宿主机文件 | `safeResolve` 在词法校验外增加 `realpath` 校验，越界返回 403 |
+| zip 炸弹 / 上传打满磁盘 | 解压总体积与条目数上限、单文件上传上限（默认 2 GB） |
+| 用户库写失败后彻底瘫痪 | 写链隔离单次失败，落盘失败回滚内存状态 |
+| query 参数携带 token | 仅 `GET /raw`、`GET /download` 接受 `?token=`，其余路径必须走请求头或 httpOnly cookie |
+| 5xx 回传内部错误信息 | 500 统一返回"服务器内部错误"，详情只写入服务端日志 |
 
 ---
 

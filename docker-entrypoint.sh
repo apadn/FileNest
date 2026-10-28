@@ -20,8 +20,16 @@ if [ "$(id -u)" = "0" ]; then
     adduser -u "$PUID" -G "$GROUP_NAME" -S -D -H app 2>/dev/null || true
   fi
 
-  # 仅对数据目录做属主修正，避免遍历大容量挂载盘
-  chown -R "$PUID:$PGID" "$DATA_DIR" 2>/dev/null || true
+  # 默认只修正数据目录本身与账户文件，避免遍历 TB 级文件树导致启动卡几分钟。
+  # 需要给整棵文件树重设属主（例如首次导入已有媒体库）时，加 -e CHOWN_RECURSIVE=1
+  if [ "${CHOWN_RECURSIVE:-0}" = "1" ]; then
+    chown -R "$PUID:$PGID" "$DATA_DIR" 2>/dev/null || true
+  else
+    chown "$PUID:$PGID" "$DATA_DIR" "$FILES_DIR" 2>/dev/null || true
+    for f in "$DATA_DIR/users.json" "$DATA_DIR/.jwt-secret"; do
+      [ -e "$f" ] && chown "$PUID:$PGID" "$f" 2>/dev/null || true
+    done
+  fi
 
   echo "[entrypoint] 以 uid=$PUID gid=$PGID 运行，数据目录 $DATA_DIR"
   exec su-exec "$PUID:$PGID" "$@"

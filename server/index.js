@@ -4,16 +4,41 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 import { users } from './store.js';
-import authRouter, { requireAuth } from './auth.js';
+import authRouter, { requireAuth, requireAdmin } from './auth.js';
 import filesRouter from './files.js';
 import { listTasks, getTask, cancelTask } from './tasks.js';
-import { safeJoin } from './fsutil.js';
 
 await users.init();
 
 const app = express();
 app.disable('x-powered-by');
 if (config.trustProxy) app.set('trust proxy', true);
+
+/* ---------- 安全响应头 ---------- */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'self'",
+  "frame-src 'self' blob:",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Content-Security-Policy', CSP);
+  next();
+});
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false, limit: '2mb' }));
@@ -23,10 +48,11 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/auth', authRouter);
-app.use('/api/files', requireAuth, filesRouter);
+// 单用户模式：文件与任务只对管理员开放，避免注册用户共享同一份文件树造成越权
+app.use('/api/files', requireAuth, requireAdmin, filesRouter);
 
-app.get('/api/tasks', requireAuth, (req, res) => {
-  const data = listTasks();
+app.get('/api/tasks', requireAuth, requireAdmin, (req, res) => {
+  const data = listTasks(req.user?.id);
   const ifNoneMatch = req.headers['if-none-match'];
   const etag = `"t${data.version}"`;
   if (ifNoneMatch === etag) return res.status(304).end();
@@ -34,14 +60,14 @@ app.get('/api/tasks', requireAuth, (req, res) => {
   res.json(data);
 });
 
-app.get('/api/tasks/:id', requireAuth, (req, res) => {
-  const task = getTask(req.params.id);
+app.get('/api/tasks/:id', requireAuth, requireAdmin, (req, res) => {
+  const task = getTask(req.params.id, req.user?.id);
   if (!task) return res.status(404).json({ error: '任务不存在' });
   res.json(task);
 });
 
-app.post('/api/tasks/:id/cancel', requireAuth, (req, res) => {
-  const task = cancelTask(req.params.id);
+app.post('/api/tasks/:id/cancel', requireAuth, requireAdmin, (req, res) => {
+  const task = cancelTask(req.params.id, req.user?.id);
   if (!task) return res.status(404).json({ error: '任务不存在' });
   res.json(task);
 });
@@ -76,7 +102,9 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = err.status || 500;
   if (status >= 500) console.error('[error]', err);
-  res.status(status).json({ error: err.message || '服务器内部错误' });
+  // 5xx 不回传原始 message，避免泄露绝对路径等内部信息
+  const message = status >= 500 ? '服务器内部错误' : err.message || '请求失败';
+  res.status(status).json({ error: message });
 });
 
 /* ---------- 清理上次中断的上传临时文件 ---------- */

@@ -13,10 +13,14 @@ services:
     environment:
       TZ: Asia/Shanghai
       SITE_NAME: FileNest
-      # 关闭注册后只能由管理员在已有账户中登录
-      ALLOW_REGISTRATION: 'true'
+      # 单用户模式：默认关闭自助注册（注册出来的账户没有文件权限）
+      ALLOW_REGISTRATION: 'false'
       # 单个文件上传上限（MB），0 表示不限制
-      MAX_UPLOAD_MB: '0'
+      MAX_UPLOAD_MB: '2048'
+      # 解压后体积上限（MB），防 zip 炸弹
+      MAX_EXTRACT_MB: '102400'
+      # 只有放在 Nginx/Caddy 后面才设为 true，否则客户端可伪造 X-Forwarded-For 绕过限速
+      TRUST_PROXY: 'false'
       # 同时执行的后台解压/压缩任务数
       MAX_CONCURRENT_TASKS: '2'
       # 与宿主机用户对齐，避免挂载目录权限问题（Linux 下用 `id -u` / `id -g`）

@@ -130,21 +130,27 @@ export function createTask({ type, label, runner, userId }) {
   return snapshot(task);
 }
 
-export function listTasks() {
+export function listTasks(userId) {
   return {
     version: taskVersion,
-    tasks: [...tasks.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(snapshot),
+    tasks: [...tasks.values()]
+      .filter((t) => !userId || !t.userId || t.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(snapshot),
   };
 }
 
-export function getTask(id) {
-  const task = tasks.get(id);
-  return task ? snapshot(task) : null;
-}
-
-export function cancelTask(id) {
+export function getTask(id, userId) {
   const task = tasks.get(id);
   if (!task) return null;
+  if (userId && task.userId && task.userId !== userId) return null;
+  return snapshot(task);
+}
+
+export function cancelTask(id, userId) {
+  const task = tasks.get(id);
+  if (!task) return null;
+  if (userId && task.userId && task.userId !== userId) return null;
   if (task.status === 'queued') {
     task.cancelled = true;
     const i = queue.indexOf(task);
@@ -227,11 +233,20 @@ function isSymlinkEntry(entry) {
 async function extractZip(absZip, destRoot, task) {
   const zipfile = await openZip(absZip);
   const total = zipfile.entryCount || 0;
+  if (total > config.maxExtractEntries) {
+    try {
+      zipfile.close();
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`压缩包条目过多（${total}），上限 ${config.maxExtractEntries}`);
+  }
   task.total = total;
   task.message = '正在读取压缩包目录…';
 
   let files = 0;
   let bytes = 0;
+  let declared = 0; // 已声明的解压后字节数，用于提前拦截 zip 炸弹
   const createdDirs = new Set();
 
   const ensureDir = async (dir) => {
@@ -299,6 +314,13 @@ async function extractZip(absZip, destRoot, task) {
           if (isDirEntry) {
             await ensureDir(target);
           } else {
+            // zip 炸弹护栏：先把声明的解压体积累加起来，超限立即中止
+            declared += entry.uncompressedSize || 0;
+            if (declared > config.maxExtractBytes) {
+              throw new Error(
+                `解压后体积超过上限（${Math.round(config.maxExtractBytes / 1024 / 1024)}MB），已中止`
+              );
+            }
             await ensureDir(path.dirname(target));
             const stream = await openZipEntryStream(zipfile, entry);
             await pipeline(stream, fs.createWriteStream(target));
@@ -329,6 +351,9 @@ async function extractTar(absFile, destRoot, task, gzip = false) {
   task.message = '正在解压归档…';
   let files = 0;
   let bytes = 0;
+  let declared = 0;
+  let declaredEntries = 0;
+  let limitError = null;
   const createdDirs = new Set();
 
   const onEntry = (entry) => {
@@ -366,9 +391,25 @@ async function extractTar(absFile, destRoot, task, gzip = false) {
     filter: (entryPath, entry) => {
       if (task.cancelled) return false;
       if (entry.type === 'SymbolicLink' || entry.type === 'Link') return false;
+      if (limitError) return false;
+      if (entry.type === 'File') {
+        // 归档头里已声明大小，先累加再决定是否继续解压
+        declared += entry.size || 0;
+        declaredEntries += 1;
+        if (declared > config.maxExtractBytes) {
+          limitError = `解压后体积超过上限（${Math.round(config.maxExtractBytes / 1024 / 1024)}MB），已中止`;
+          return false;
+        }
+        if (declaredEntries > config.maxExtractEntries) {
+          limitError = `归档条目过多（上限 ${config.maxExtractEntries}），已中止`;
+          return false;
+        }
+      }
       return true;
     },
   });
+
+  if (limitError) throw new Error(limitError);
 
   return { files, bytes, destRoot };
 }

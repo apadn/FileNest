@@ -28,8 +28,9 @@ function load() {
 
 function persist() {
   const snapshot = JSON.stringify(db, null, 2);
-  writeChain = writeChain.then(async () => {
-    const tmp = `${DB_FILE}.${process.pid}.tmp`;
+  // catch() 隔离上一次失败：否则 writeChain 一旦 reject 就永久污染，后续写入全部沿用旧错误
+  writeChain = writeChain.catch(() => {}).then(async () => {
+    const tmp = `${DB_FILE}.${process.pid}.${Date.now().toString(36)}.tmp`;
     await fs.promises.writeFile(tmp, snapshot, { mode: 0o600 });
     await fs.promises.rename(tmp, DB_FILE);
   });
@@ -95,21 +96,39 @@ export const users = {
       lastLoginAt: null,
     };
     db.users.push(user);
-    await persist();
+    try {
+      await persist();
+    } catch (err) {
+      db.users.pop();
+      throw err;
+    }
     return user;
   },
   async update(id, patch) {
     const user = users.findById(id);
     if (!user) return null;
+    const backup = {};
+    for (const key of Object.keys(patch)) backup[key] = user[key];
     Object.assign(user, patch);
-    await persist();
+    try {
+      await persist();
+    } catch (err) {
+      // 落盘失败必须回滚内存，否则会出现「内存新密码、磁盘旧密码」的分裂状态
+      Object.assign(user, backup);
+      throw err;
+    }
     return user;
   },
   async remove(id) {
     const index = db.users.findIndex((u) => u.id === id);
     if (index === -1) return false;
-    db.users.splice(index, 1);
-    await persist();
+    const [removed] = db.users.splice(index, 1);
+    try {
+      await persist();
+    } catch (err) {
+      db.users.splice(index, 0, removed);
+      throw err;
+    }
     return true;
   },
   async reload() {

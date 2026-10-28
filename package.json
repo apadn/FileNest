@@ -1,6 +1,6 @@
 {
   "name": "filenest",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Apple-style self-hosted web file manager with server-side archive extraction, copy and move (no bandwidth waste)",
   "license": "MIT",
