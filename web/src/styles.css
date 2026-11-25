@@ -751,6 +751,10 @@ input {
 }
 .menu-hint {
   margin-left: auto;
+  max-width: 132px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;

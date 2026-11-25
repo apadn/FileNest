@@ -194,9 +194,19 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
   /* ---------------- 选择 ---------------- */
 
+  /*
+   * 当前「可见列表」：搜索时是搜索结果，否则是当前目录。
+   * 多选与批量操作都必须以用户看到的这份列表为准 —— 之前这里写死 data.entries，
+   * 导致在搜索结果里多选后再批量操作时，选中的项对不上（只剩落在当前目录的那一个）。
+   */
+  const entries = useMemo(
+    () => (searchResult ? searchResult.entries : data.entries),
+    [searchResult, data.entries]
+  );
+
   const selectedEntries = useMemo(
-    () => data.entries.filter((entry) => selected.has(entry.path)),
-    [data.entries, selected]
+    () => entries.filter((entry) => selected.has(entry.path)),
+    [entries, selected]
   );
 
   const handleSelect = useCallback(
@@ -211,7 +221,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
       // Shift 连选（桌面）
       if (event?.shiftKey && anchorRef.current) {
-        const list = data.entries;
+        const list = entries;
         const from = list.findIndex((item) => item.path === anchorRef.current);
         const to = list.findIndex((item) => item.path === entry.path);
         if (from >= 0 && to >= 0) {
@@ -242,7 +252,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       anchorRef.current = entry.path;
       setSelected(new Set());
     },
-    [data.entries, selectMode]
+    [entries, selectMode]
   );
 
   const enterSelectMode = useCallback((entry) => {
@@ -265,11 +275,11 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
   const toggleSelectAll = useCallback(() => {
     setSelected((current) => {
-      const all = data.entries;
+      const all = entries;
       if (current.size === all.length && all.length > 0) return new Set();
       return new Set(all.map((entry) => entry.path));
     });
-  }, [data.entries]);
+  }, [entries]);
 
   const openEntry = useCallback(
     (entry) => {
@@ -517,7 +527,6 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
   const doMove = (entries) => requestTransfer('move', entries);
   const doCopyMany = (entries) => requestTransfer('copy', entries);
-  const doCopy = (entry) => requestTransfer('copy', [entry]);
 
   const doExtract = async (entry, sameFolder) => {
     try {
@@ -562,46 +571,70 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   /* ---------------- 菜单项 ---------------- */
 
   const buildFileMenu = (entry) => {
+    /*
+     * 右键 / 长按的那一项如果在多选集合里，批量动作（压缩、移动、复制、删除）
+     * 必须作用于整个选择集 —— 否则会出现「选了 5 个，只移动了被右键的那一个」。
+     * 路径式动作（打开、下载、解压、重命名）仍然只针对被点中的这一项。
+     */
+    const inSelection = selected.size > 1 && selected.has(entry.path);
+    const targets = inSelection ? selectedEntries : [entry];
+    const many = targets.length > 1;
+
     const items = [];
-    if (entry.isDir) {
-      items.push({ label: '打开', icon: <ChevronRight size={15} />, onClick: () => openEntry(entry) });
-    } else if (PREVIEWABLE.has(entry.kind)) {
-      items.push({ label: '预览', icon: <Info size={15} />, onClick: () => setPreview(entry) });
-    }
-    if (!entry.isDir) {
-      items.push({ label: '下载', icon: <Download size={15} />, onClick: () => doDownload(entry) });
-    }
-    if (entry.archive) {
-      items.push({
-        label: '解压到当前文件夹',
-        icon: <Archive size={15} />,
-        onClick: () => doExtract(entry, true),
-      });
-      items.push({
-        label: '解压到同名文件夹',
-        icon: <Archive size={15} />,
-        onClick: () => doExtract(entry, false),
-      });
+    if (!many) {
+      if (entry.isDir) {
+        items.push({ label: '打开', icon: <ChevronRight size={15} />, onClick: () => openEntry(entry) });
+      } else if (PREVIEWABLE.has(entry.kind)) {
+        items.push({ label: '预览', icon: <Info size={15} />, onClick: () => setPreview(entry) });
+      }
+      if (!entry.isDir) {
+        items.push({ label: '下载', icon: <Download size={15} />, onClick: () => doDownload(entry) });
+      }
+      if (entry.archive) {
+        items.push({
+          label: '解压到当前文件夹',
+          icon: <Archive size={15} />,
+          onClick: () => doExtract(entry, true),
+        });
+        items.push({
+          label: '解压到同名文件夹',
+          icon: <Archive size={15} />,
+          onClick: () => doExtract(entry, false),
+        });
+      }
     }
     items.push({
-      label: '压缩为 ZIP',
+      label: many ? `压缩 ${targets.length} 项为 ZIP` : '压缩为 ZIP',
       icon: <Archive size={15} />,
-      onClick: () => doCompress([entry]),
+      onClick: () => doCompress(targets),
     });
     items.push({ sep: true });
-    items.push({ label: '重命名', icon: <Pencil size={15} />, onClick: () => doRename(entry) });
-    items.push({ label: '移动到…', icon: <Move size={15} />, onClick: () => doMove([entry]) });
-    items.push({ label: '复制到…', icon: <Copy size={15} />, onClick: () => doCopy(entry) });
+    items.push({
+      label: '重命名',
+      hint: many ? entry.name : undefined,
+      icon: <Pencil size={15} />,
+      onClick: () => doRename(entry),
+    });
+    items.push({
+      label: many ? `移动 ${targets.length} 项到…` : '移动到…',
+      icon: <Move size={15} />,
+      onClick: () => doMove(targets),
+    });
+    items.push({
+      label: many ? `复制 ${targets.length} 项到…` : '复制到…',
+      icon: <Copy size={15} />,
+      onClick: () => doCopyMany(targets),
+    });
     if (!selectMode) {
       items.push({ sep: true });
       items.push({ label: '多选…', icon: <Check size={15} />, onClick: () => enterSelectMode(entry) });
     }
     items.push({ sep: true });
     items.push({
-      label: '删除',
+      label: many ? `删除 ${targets.length} 项` : '删除',
       icon: <Trash size={15} />,
       destructive: true,
-      onClick: () => doDelete([entry]),
+      onClick: () => doDelete(targets),
     });
     return items;
   };
@@ -629,7 +662,6 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     setMenu({ x, y, items: buildFileMenu(entry) });
   };
 
-  const entries = searchResult ? searchResult.entries : data.entries;
   const showEmpty = !loading && entries.length === 0;
 
   const pullStyle =
