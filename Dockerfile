@@ -18,8 +18,12 @@ RUN npm ci --omit=dev --no-audit --no-fund 2>/dev/null || npm install --omit=dev
 # ---------------- 3. 运行时 ----------------
 FROM node:22-alpine
 
-RUN apk add --no-cache tini su-exec tzdata && \
-    cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime 2>/dev/null || true
+# 国内网络访问 dl-cdn.alpinelinux.org 常被重置，导致 apk 装不上 tini，容器一启动就
+# "exec: /sbin/tini: no such file or directory"。改成阿里云镜像源，并让 apk 失败直接中断
+# 构建（不再被 `|| true` 吞掉）。
+RUN sed -i 's#https\?://dl-cdn.alpinelinux.org#https://mirrors.aliyun.com#g' /etc/apk/repositories && \
+    apk add --no-cache tini su-exec tzdata && \
+    (cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime 2>/dev/null || true)
 
 WORKDIR /app
 
@@ -33,7 +37,10 @@ COPY package.json ./
 COPY server ./server
 COPY --from=web-builder /app/dist ./web/dist
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /data/files
+# Windows 上 core.autocrlf=true 会把脚本 checkout 成 CRLF，shebang 变成 "#!/bin/sh\r"，
+# 容器一启动就 "exec docker-entrypoint.sh: No such file or directory"。这里兜底转回 LF。
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
+    chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /data/files
 
 EXPOSE 8080
 VOLUME ["/data"]

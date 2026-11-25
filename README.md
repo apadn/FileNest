@@ -64,10 +64,10 @@ docker run -d --name filenest \
 验证镜像架构：
 
 ```bash
-docker inspect <你的用户名>/filenest:1.3.0 --format '{{.Os}}/{{.Architecture}}'
+docker inspect <你的用户名>/filenest:1.3.1 --format '{{.Os}}/{{.Architecture}}'
 # linux/amd64
 
-docker run --rm --entrypoint sh <你的用户名>/filenest:1.3.0 -c 'uname -m'
+docker run --rm --entrypoint sh <你的用户名>/filenest:1.3.1 -c 'uname -m'
 # x86_64
 ```
 
@@ -84,11 +84,11 @@ docker run --rm --entrypoint sh <你的用户名>/filenest:1.3.0 -c 'uname -m'
 docker login -u <你的用户名>
 
 # 2. 打标签（版本号建议与 package.json 一致）
-docker tag filenest:latest <你的用户名>/filenest:1.3.0
+docker tag filenest:latest <你的用户名>/filenest:1.3.1
 docker tag filenest:latest <你的用户名>/filenest:latest
 
 # 3. 推送
-docker push <你的用户名>/filenest:1.3.0
+docker push <你的用户名>/filenest:1.3.1
 docker push <你的用户名>/filenest:latest
 ```
 
@@ -107,7 +107,7 @@ docker run -d --name filenest -p 8080:8080 \
 > ```bash
 > docker buildx create --name fnbuilder --use
 > docker buildx build --platform linux/amd64,linux/arm64 \
->   -t <你的用户名>/filenest:1.3.0 -t <你的用户名>/filenest:latest \
+>   -t <你的用户名>/filenest:1.3.1 -t <你的用户名>/filenest:latest \
 >   --push .
 > ```
 >
@@ -115,15 +115,15 @@ docker run -d --name filenest -p 8080:8080 \
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.3.0-linux-amd64.tar`（约 65 MB）是 `docker save` 的产物，含 `filenest:latest` 与 `filenest:1.3.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
+`release/filenest-1.3.1-linux-amd64.tar`（约 65 MB）是 `docker save` 的产物，含 `filenest:latest` 与 `filenest:1.3.1` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
 
 ```bash
-# 导入（会得到 filenest:latest 和 filenest:1.3.0）
-docker load -i filenest-1.3.0-linux-amd64.tar
+# 导入（会得到 filenest:latest 和 filenest:1.3.1）
+docker load -i filenest-1.3.1-linux-amd64.tar
 
 # 按需改名后推送
-docker tag filenest:1.3.0 <你的用户名>/filenest:1.3.0
-docker push <你的用户名>/filenest:1.3.0
+docker tag filenest:1.3.1 <你的用户名>/filenest:1.3.1
+docker push <你的用户名>/filenest:1.3.1
 ```
 
 > 归档是 Docker 29 导出的 OCI 格式（`blobs/sha256/...` + `manifest.json`），`docker load` 需要 Docker 23+；更老的 Docker 请重新 `docker build`。归档内的 layer 已经是 gzip 压缩的 blob，再在外层 gzip 几乎不减小体积（65 MB → 64 MB），不必多此一举。
