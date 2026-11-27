@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import archiver from 'archiver';
 import { config } from './config.js';
 import {
   safeResolve,
@@ -169,6 +170,83 @@ router.get(
 );
 
 /* ------------------------------------------------------------------ */
+/* 文件夹打包下载（边压边传）                                            */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 整个文件夹 / 选中的多个项目 → 一次 zip 流。
+ * 不落临时文件，所以可以下载任意大的目录，也不占额外磁盘；
+ * 代价是无法预知总长度（不设 Content-Length），浏览器显示"未知大小"。
+ */
+const MAX_ZIP_ROOTS = 200;
+
+function tempNameFilter(entry) {
+  // 跳过上传中的 .upload-xxxx 临时文件，避免把半截文件打包进去
+  const leaf = String(entry.name || '').split('/').pop() || '';
+  return leaf.startsWith('.upload-') ? false : entry;
+}
+
+router.get(
+  '/download/zip',
+  asyncRoute(async (req, res) => {
+    const raw = req.query.path ?? req.query.paths;
+    const list = (Array.isArray(raw) ? raw : [raw]).filter((item) => typeof item === 'string' && item);
+    if (list.length === 0) throw fail(400, '未指定要打包的项目');
+    if (list.length > MAX_ZIP_ROOTS) throw fail(400, `一次最多打包 ${MAX_ZIP_ROOTS} 个项目`);
+
+    const roots = [];
+    for (const item of list) {
+      const { real: abs, rel } = await safeResolve(config.filesDir, item);
+      const stat = await fsp.stat(abs).catch(() => null);
+      if (!stat) throw fail(404, '项目不存在');
+      roots.push({ abs, rel, stat, name: rel === '/' ? '全部文件' : path.basename(abs) });
+    }
+
+    // 单个文件没必要打包：直接走原始文件下载，保留断点续传
+    if (roots.length === 1 && roots[0].stat.isFile()) {
+      res.setHeader('Content-Disposition', disposition('attachment', roots[0].name));
+      return res.sendFile(roots[0].abs, { dotfiles: 'allow', acceptRanges: true, cacheControl: false });
+    }
+
+    const zipName = roots.length === 1 ? `${roots[0].name}.zip` : `打包下载-${roots.length}项.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', disposition('attachment', zipName));
+    res.setHeader('Cache-Control', 'no-store');
+    // 反向代理默认会缓冲整个响应体，大目录会迟迟不开始下载甚至撑爆代理内存
+    res.setHeader('X-Accel-Buffering', 'no');
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('warning', (err) => {
+      if (err.code !== 'ENOENT') console.warn('[zip]', err.message);
+    });
+    archive.on('error', (err) => {
+      console.error('[zip]', err);
+      res.destroy(err);
+    });
+    // 用户取消下载或关闭页面：立刻停止读盘，别让它在后台把整个目录压完
+    res.on('close', () => {
+      if (!res.writableEnded) archive.abort();
+    });
+
+    archive.pipe(res);
+    for (const root of roots) {
+      if (!root.stat.isDirectory()) {
+        archive.file(root.abs, { name: root.name, stats: root.stat });
+        continue;
+      }
+      // 空目录不会产生任何条目，单独补一个目录条目，保证文件夹结构完整
+      const children = await fsp.readdir(root.abs).catch(() => []);
+      if (children.every((name) => name.startsWith('.upload-'))) {
+        archive.append(Buffer.alloc(0), { name: `${root.name}/`, type: 'directory' });
+        continue;
+      }
+      archive.directory(root.abs, root.name, tempNameFilter);
+    }
+    await archive.finalize();
+  })
+);
+
+/* ------------------------------------------------------------------ */
 /* 上传                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -188,20 +266,44 @@ const storage = multer.diskStorage({
   },
 });
 
+/*
+ * 单个请求的文件数上限。整个文件夹上传由前端分批发送（每批 200 个），
+ * 这里放宽到 2000，给自定义客户端留足余量，同时仍能挡住畸形请求。
+ */
+const MAX_UPLOAD_FILES = 2000;
+
 const uploader = multer({
   storage,
   limits: {
-    files: 200,
+    files: MAX_UPLOAD_FILES,
     ...(config.maxUploadBytes > 0 ? { fileSize: config.maxUploadBytes } : {}),
   },
 });
 
 function uploadMiddleware(req, res, next) {
-  uploader.array('files', 200)(req, res, (err) => {
+  uploader.array('files', MAX_UPLOAD_FILES)(req, res, (err) => {
     if (!err) return next();
     if (err.code === 'LIMIT_FILE_SIZE') return next(fail(413, '文件超过大小限制'));
+    if (err.code === 'LIMIT_FILE_COUNT') return next(fail(413, '一次上传的文件数量过多'));
     next(fail(400, err.message || '上传失败'));
   });
+}
+
+/* 前端把「空文件夹」以 JSON 数组放进 dirs 字段（浏览器不会为空目录生成 File） */
+function parseDirList(body) {
+  const raw = body?.dirs;
+  if (raw === undefined || raw === null || raw === '') return [];
+  let list = [];
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      list = Array.isArray(parsed) ? parsed : [raw];
+    } catch {
+      list = [raw];
+    }
+  }
+  return list.filter((item) => typeof item === 'string' && item.trim());
 }
 
 router.post(
@@ -210,13 +312,31 @@ router.post(
   asyncRoute(async (req, res) => {
     const { real: destDir, rel: destRel } = await safeResolve(config.filesDir, req.query.path);
     const files = req.files || [];
-    if (files.length === 0) throw fail(400, '没有收到文件');
+    const dirList = parseDirList(req.body);
+    if (files.length === 0 && dirList.length === 0) throw fail(400, '没有收到文件');
 
     const rawNames = req.body?.names;
     const names = Array.isArray(rawNames) ? rawNames : rawNames ? [rawNames] : [];
     const saved = [];
+    const dirs = [];
 
     try {
+      // 先建目录：既补全空文件夹，也让整棵树在文件落盘前就存在
+      for (const dirRel of dirList) {
+        const parts = normalizeRel('/' + dirRel)
+          .split('/')
+          .filter(Boolean)
+          .map((part) => sanitizeName(part));
+        if (parts.length === 0) continue;
+        const target = path.join(destDir, ...parts);
+        try {
+          await fsp.mkdir(target, { recursive: true });
+          dirs.push(path.posix.join(destRel, ...parts));
+        } catch {
+          /* 单个目录非法或越界时跳过，不拖累同批次的文件 */
+        }
+      }
+
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
         let desired = names[i] || file.originalname || `file-${i}`;
@@ -248,7 +368,7 @@ router.post(
       throw err;
     }
 
-    res.json({ files: saved });
+    res.json({ files: saved, dirs });
   })
 );
 

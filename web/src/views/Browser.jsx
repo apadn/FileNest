@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, uploadFiles, urls } from '../api.js';
+import { api, uploadTree, urls } from '../api.js';
 import {
   ArrowLeft,
   ArrowUp,
@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   File as FileIcon,
+  Folder,
   FolderPlus,
   Grid,
   Inbox,
@@ -28,7 +29,7 @@ import {
   User as UserIcon,
   Close,
 } from '../icons.jsx';
-import { formatBytes, useIsMobile, useLongPress } from '../utils.js';
+import { collectDropTree, formatBytes, useIsMobile, useLongPress } from '../utils.js';
 import { FileCard, FileRow } from '../components/FileItem.jsx';
 import { ActionSheet, ConfirmDialog, ContextMenu, Modal, toast } from '../components/Common.jsx';
 import FolderPicker from '../components/FolderPicker.jsx';
@@ -295,13 +296,23 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
   /* ---------------- 上传 ---------------- */
 
-  const runUpload = useCallback(
-    async (files, targetPath) => {
-      if (!files.length) return;
+  /*
+   * payload.files: [{ file, rel }]，rel 是相对目标目录的路径（含子目录）
+   * payload.dirs:  空文件夹相对路径，浏览器不会为空目录生成 File，只能单独告知服务端
+   */
+  const startUpload = useCallback(
+    async (payload, targetPath) => {
+      const files = payload.files || [];
+      const dirs = payload.dirs || [];
+      if (!files.length && !dirs.length) return;
+
       const id = `up-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-      const total = files.reduce((sum, file) => sum + file.size, 0);
+      const total = files.reduce((sum, item) => sum + (item.file.size || 0), 0);
       const label =
-        files.length === 1 ? files[0].name : `${files[0].name} 等 ${files.length} 个文件`;
+        payload.label ||
+        (files.length === 1
+          ? files[0].file.name
+          : `${(files[0] && files[0].file.name) || '文件'} 等 ${files.length} 个文件`);
 
       setUploads((prev) => [
         { id, name: label, size: total, loaded: 0, progress: 0, status: 'uploading', target: targetPath },
@@ -312,11 +323,15 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       abortMap.current.set(id, controller);
 
       try {
-        await uploadFiles(targetPath, files, {
+        await uploadTree(targetPath, { files, dirs }, {
           signal: controller.signal,
-          onProgress: (ratio, loaded) => {
+          onProgress: (loaded, totalBytes) => {
             setUploads((prev) =>
-              prev.map((item) => (item.id === id ? { ...item, progress: ratio, loaded } : item))
+              prev.map((item) =>
+                item.id === id
+                  ? { ...item, loaded, progress: totalBytes > 0 ? loaded / totalBytes : 0 }
+                  : item
+              )
             );
           },
         });
@@ -345,7 +360,10 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const onFileInput = (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (files.length) runUpload(files, path);
+    if (!files.length) return;
+    // 目录选择器给出的 webkitRelativePath 形如「照片/2024/a.jpg」，直接当相对路径用
+    const items = files.map((file) => ({ file, rel: file.webkitRelativePath || file.name }));
+    startUpload({ files: items }, path);
   };
 
   /* ---------------- 拖拽 ---------------- */
@@ -370,13 +388,18 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       setDragging(false);
     }
   };
-  const onDrop = (event) => {
+  const onDrop = async (event) => {
     if (isMobile) return;
     event.preventDefault();
     dragCounter.current = 0;
     setDragging(false);
-    const files = Array.from(event.dataTransfer?.files || []);
-    if (files.length) runUpload(files, path);
+    // 拖进来的可能是整个文件夹：这里会递归展开成「文件 + 空目录」清单
+    const tree = await collectDropTree(event.dataTransfer);
+    if (!tree.files.length && !tree.dirs.length) {
+      toast('没有检测到可上传的文件', 'info');
+      return;
+    }
+    startUpload(tree, path);
   };
 
   /* ---------------- 下拉刷新（移动端） ---------------- */
@@ -559,7 +582,40 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     });
   };
 
+  /*
+   * 整个文件夹 / 选中多项 → 服务端边压边传的 zip 流。
+   * 不打临时文件、不限大小，浏览器侧只是挂一个下载。
+   */
+  const downloadZip = (paths, hint) => {
+    const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
+    if (!list.length) return;
+    toast(
+      list.length === 1
+        ? `正在打包${hint ? `「${hint}」` : '当前文件夹'}，稍后浏览器会自动下载`
+        : `正在打包 ${list.length} 个项目…`,
+      'info'
+    );
+    const anchor = document.createElement('a');
+    anchor.href = urls.zip(list);
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  };
+
+  const downloadZipMany = (entries) => {
+    const list = (entries || []).filter(Boolean);
+    if (!list.length) return;
+    downloadZip(
+      list.map((entry) => entry.path),
+      list.length === 1 ? list[0].name : ''
+    );
+  };
+
   const doDownload = (entry) => {
+    if (entry.isDir) {
+      downloadZip([entry.path], entry.name);
+      return;
+    }
     const anchor = document.createElement('a');
     anchor.href = urls.download(entry.path);
     anchor.download = entry.name;
@@ -589,6 +645,12 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       }
       if (!entry.isDir) {
         items.push({ label: '下载', icon: <Download size={15} />, onClick: () => doDownload(entry) });
+      } else {
+        items.push({
+          label: '下载文件夹（ZIP）',
+          icon: <Archive size={15} />,
+          onClick: () => downloadZip([entry.path], entry.name),
+        });
       }
       if (entry.archive) {
         items.push({
@@ -608,6 +670,13 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       icon: <Archive size={15} />,
       onClick: () => doCompress(targets),
     });
+    if (many) {
+      items.push({
+        label: `下载 ${targets.length} 项（ZIP）`,
+        icon: <Download size={15} />,
+        onClick: () => downloadZipMany(targets),
+      });
+    }
     items.push({ sep: true });
     items.push({
       label: '重命名',
@@ -642,7 +711,12 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const buildBlankMenu = () => [
     { label: '新建文件夹', icon: <FolderPlus size={15} />, onClick: doMkdir },
     { label: '上传文件', icon: <Upload size={15} />, onClick: pickFiles },
-    { label: '上传文件夹', icon: <Upload size={15} />, onClick: pickFolder },
+    { label: '上传文件夹', icon: <Folder size={15} />, onClick: pickFolder },
+    {
+      label: path === '/' ? '下载全部文件（ZIP）' : '下载当前文件夹（ZIP）',
+      icon: <Archive size={15} />,
+      onClick: () => downloadZip([path]),
+    },
     { sep: true },
     selectMode
       ? { label: '退出多选', icon: <Close size={15} />, onClick: exitSelectMode }
@@ -719,6 +793,10 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
         <button type="button" className="nav-item" onClick={pickFiles}>
           <Upload size={17} />
           上传文件
+        </button>
+        <button type="button" className="nav-item" onClick={pickFolder}>
+          <Folder size={17} />
+          上传文件夹
         </button>
         <button type="button" className="nav-item" onClick={doMkdir}>
           <FolderPlus size={17} />
@@ -986,6 +1064,14 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                 type="button"
                 className="btn"
                 disabled={selected.size === 0}
+                onClick={() => downloadZipMany(selectedEntries)}
+              >
+                下载
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={selected.size === 0}
                 onClick={() => doCompress(selectedEntries)}
               >
                 压缩
@@ -1041,6 +1127,10 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                   <button type="button" className="btn primary" onClick={pickFiles}>
                     <Upload size={15} />
                     上传文件
+                  </button>
+                  <button type="button" className="btn" onClick={pickFolder}>
+                    <Folder size={15} />
+                    上传文件夹
                   </button>
                 </div>
               ) : null}
@@ -1116,6 +1206,10 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
             <button type="button" disabled={selected.size === 0} onClick={() => doCopyMany(selectedEntries)}>
               <Copy size={19} />
               复制
+            </button>
+            <button type="button" disabled={selected.size === 0} onClick={() => downloadZipMany(selectedEntries)}>
+              <Download size={19} />
+              下载
             </button>
             <button type="button" disabled={selected.size === 0} onClick={() => doCompress(selectedEntries)}>
               <Archive size={19} />
@@ -1277,6 +1371,11 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       },
       { label: '移动到…', icon: <Move size={15} />, onClick: () => doMove(selectedEntries) },
       { label: `复制 ${selected.size} 项到…`, icon: <Copy size={15} />, onClick: () => doCopyMany(selectedEntries) },
+      {
+        label: `下载 ${selected.size} 项（ZIP）`,
+        icon: <Download size={15} />,
+        onClick: () => downloadZipMany(selectedEntries),
+      },
       {
         label: selected.size === entries.length ? '取消全选' : `全选（${entries.length} 项）`,
         icon: <Check size={15} />,

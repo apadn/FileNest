@@ -136,25 +136,49 @@ function withToken(url) {
 export const urls = {
   download: (path) => withToken(`/api/files/download${q(path)}`),
   raw: (path) => withToken(`/api/files/raw${q(path)}`),
+  /* 整目录（或选中多项）打包下载 */
+  zip: (paths) => {
+    const list = Array.isArray(paths) ? paths : [paths];
+    const query = list.map((p) => `path=${encodeURIComponent(p)}`).join('&');
+    return withToken(`/api/files/download/zip?${query}`);
+  },
 };
 
-/** 带进度回调的上传（XHR 才能拿到上传进度） */
-export function uploadFiles(dirPath, files, { onProgress, signal } = {}) {
+/* ------------------------------------------------------------------ */
+/* 上传                                                                */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 单个请求装多少：文件数与体积双阈值。
+ * 整目录上传动辄上万个文件，一次 FormData 塞进去会超时、易断、失败后整批重来，
+ * 因此按批次串行发送，进度对外仍表现为「一个任务」。
+ */
+const BATCH_FILES = 200;
+const BATCH_BYTES = 256 * 1024 * 1024;
+const DIR_CHUNK = 500;
+
+/** 单批次上传（XHR 才能拿到上传进度） */
+function postBatch(dirPath, { files = [], dirs = [] }, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError('上传已取消', 0, null));
+      return;
+    }
     const xhr = new XMLHttpRequest();
     const form = new FormData();
-    for (const file of files) {
-      const relative = file.webkitRelativePath || file.name;
-      form.append('files', file, file.name);
-      form.append('names', relative);
+    for (const item of files) {
+      form.append('files', item.file, item.file.name);
+      // names 传入相对路径：服务端据此还原整棵目录树
+      form.append('names', item.rel || item.file.name);
     }
+    if (dirs.length) form.append('dirs', JSON.stringify(dirs));
 
     xhr.open('POST', `/api/files/upload${q(dirPath)}`);
     if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
     if (onProgress) {
       xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) onProgress(event.loaded / event.total, event.loaded, event.total);
+        if (event.lengthComputable) onProgress(event.loaded, event.total);
       };
     }
     xhr.onload = () => {
@@ -170,7 +194,55 @@ export function uploadFiles(dirPath, files, { onProgress, signal } = {}) {
     xhr.onerror = () => reject(new ApiError('上传中断，请检查网络', 0, null));
     xhr.onabort = () => reject(new ApiError('上传已取消', 0, null));
 
-    if (signal) signal.addEventListener('abort', () => xhr.abort());
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener('abort', onAbort);
+    xhr.onloadend = () => signal?.removeEventListener('abort', onAbort);
+
     xhr.send(form);
   });
 }
+
+/**
+ * 上传一批文件 + 目录结构（整文件夹上传走这里）。
+ * @param {string} dirPath 目标目录
+ * @param {{files: Array<{file: File, rel: string}>, dirs: string[]}} tree
+ *        dirs 是空文件夹的相对路径（浏览器不会为空目录生成 File）
+ * @param {{onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal}} options
+ */
+export async function uploadTree(dirPath, { files = [], dirs = [] }, { onProgress, signal } = {}) {
+  const totalBytes = files.reduce((sum, item) => sum + (item.file.size || 0), 0);
+  let doneBytes = 0;
+  const emit = (loaded) => onProgress?.(Math.min(totalBytes, doneBytes + loaded), totalBytes);
+
+  // 先建目录：空文件夹也能被还原（分批发送，避免一次塞进上千条字段）
+  for (let i = 0; i < dirs.length; i += DIR_CHUNK) {
+    await postBatch(dirPath, { dirs: dirs.slice(i, i + DIR_CHUNK) }, { signal });
+  }
+
+  const batches = [];
+  let current = { files: [], bytes: 0 };
+  for (const item of files) {
+    const size = item.file.size || 0;
+    if (current.files.length > 0 && (current.files.length >= BATCH_FILES || current.bytes + size > BATCH_BYTES)) {
+      batches.push(current);
+      current = { files: [], bytes: 0 };
+    }
+    current.files.push(item);
+    current.bytes += size;
+  }
+  if (current.files.length > 0) batches.push(current);
+
+  const saved = [];
+  for (const batch of batches) {
+    const payload = await postBatch(dirPath, { files: batch.files }, {
+      signal,
+      onProgress: (loaded) => emit(loaded),
+    });
+    doneBytes += batch.bytes;
+    emit(0);
+    if (Array.isArray(payload?.files)) saved.push(...payload.files);
+  }
+
+  return { files: saved };
+}
+

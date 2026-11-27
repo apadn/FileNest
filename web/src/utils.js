@@ -171,3 +171,83 @@ export function throttle(fn, wait) {
     }
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 拖拽：把拖进来的整个文件夹摊平成可上传的文件列表                      */
+/* ------------------------------------------------------------------ */
+
+function readAllEntries(reader) {
+  // readEntries 每次最多返回 100 项，必须反复读到空数组才算读完
+  return new Promise((resolve, reject) => {
+    const all = [];
+    const next = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch.length) {
+            resolve(all);
+            return;
+          }
+          all.push(...batch);
+          next();
+        },
+        () => resolve(all)
+      );
+    };
+    next();
+  }).catch(() => []);
+}
+
+async function walkEntry(entry, parentRel, files, dirs) {
+  if (entry.isFile) {
+    try {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      // 部分浏览器在拖拽中会给出目录占位 File，没有 size 的一律丢弃
+      if (!file || (!file.size && !file.type && file.name !== entry.name)) return;
+      files.push({ file, rel: parentRel ? `${parentRel}/${file.name}` : file.name });
+    } catch {
+      /* 拖拽过程中的条目可能已失效，跳过 */
+    }
+    return;
+  }
+  if (!entry.isDirectory) return;
+
+  const dirRel = parentRel ? `${parentRel}/${entry.name}` : entry.name;
+  const children = await readAllEntries(entry.createReader());
+  if (children.length === 0) {
+    dirs.push(dirRel);
+    return;
+  }
+  for (const child of children) await walkEntry(child, dirRel, files, dirs);
+}
+
+/**
+ * 把一次拖拽落点解析成 { files, dirs, label }。
+ * webkitGetAsEntry 必须在 drop 事件同步阶段调用，所以这里先同步取好 entry 再异步遍历。
+ */
+export async function collectDropTree(dataTransfer) {
+  const roots = [];
+  const items = dataTransfer?.items;
+  if (items && items.length) {
+    for (const item of Array.from(items)) {
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) roots.push(entry);
+    }
+  }
+
+  // 老浏览器没有条目 API：只能拿到扁平文件，退化成普通上传
+  if (roots.length === 0) {
+    const files = Array.from(dataTransfer?.files || []).map((file) => ({ file, rel: file.name }));
+    return { files, dirs: [], label: '' };
+  }
+
+  const files = [];
+  const dirs = [];
+  for (const entry of roots) await walkEntry(entry, '', files, dirs);
+  return {
+    files,
+    dirs,
+    label: roots.length === 1 ? roots[0].name : `${roots.length} 个项目`,
+  };
+}
+

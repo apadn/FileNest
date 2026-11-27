@@ -91,7 +91,11 @@ function setAuthCookie(req, res, token) {
 }
 
 /* 只有 <img>/<video>/<iframe>/下载链接需要 query token，其余路径一律不接受 */
-const QUERY_TOKEN_PATHS = new Set(['/api/files/raw', '/api/files/download']);
+const QUERY_TOKEN_PATHS = new Set([
+  '/api/files/raw',
+  '/api/files/download',
+  '/api/files/download/zip',
+]);
 
 function queryTokenAllowed(req) {
   if (req.method !== 'GET') return false;
