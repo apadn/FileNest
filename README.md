@@ -46,7 +46,7 @@ docker compose up -d --build
 ### 直接用 Docker
 
 ```bash
-docker build -t filenest:latest .
+docker build -t filenest:latest -t xdxy/filenest:1.4.0 -t xdxy/filenest:latest .
 docker run -d --name filenest \
   -p 8080:8080 \
   -v $(pwd)/data:/data \
@@ -117,16 +117,17 @@ docker run -d --name filenest -p 8080:8080 \
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）是 `docker save` 的产物，含 `filenest:latest` 与 `filenest:1.4.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
+`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）是 `docker save` 的产物，含 `xdxy/filenest:latest` 与 `xdxy/filenest:1.4.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
 
 ```bash
-# 导入（会得到 filenest:latest 和 filenest:1.4.0）
+# 导入（会得到 xdxy/filenest:latest 和 xdxy/filenest:1.4.0）
 docker load -i filenest-1.4.0-linux-amd64.tar
 
-# 按需改名后推送
-docker tag filenest:1.4.0 <你的用户名>/filenest:1.4.0
-docker push <你的用户名>/filenest:1.4.0
+# compose 里的 image 若写的是 filenest:latest，补一个本地别名即可
+docker tag xdxy/filenest:1.4.0 filenest:latest
 ```
+
+> 打包时必须带着 `xdxy/` 命名空间 `docker save`，否则导入出来的镜像名会退化成不带用户名的 `filenest:1.4.0`。
 
 > 归档是 Docker 29 导出的 OCI 格式（`blobs/sha256/...` + `manifest.json`），`docker load` 需要 Docker 23+；更老的 Docker 请重新 `docker build`。归档内的 layer 已经是 gzip 压缩的 blob，再在外层 gzip 几乎不减小体积（66 MB → 65 MB），不必多此一举。
 
