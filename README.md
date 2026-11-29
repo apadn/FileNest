@@ -46,7 +46,7 @@ docker compose up -d --build
 ### 直接用 Docker
 
 ```bash
-docker build -t filenest:latest -t xdxy/filenest:1.4.0 -t xdxy/filenest:latest .
+docker build -t filenest:latest -t ghcr.io/apadn/filenest:1.4.0 -t ghcr.io/apadn/filenest:latest .
 docker run -d --name filenest \
   -p 8080:8080 \
   -v $(pwd)/data:/data \
@@ -66,10 +66,10 @@ docker run -d --name filenest \
 验证镜像架构：
 
 ```bash
-docker inspect <你的用户名>/filenest:1.4.0 --format '{{.Os}}/{{.Architecture}}'
+docker inspect ghcr.io/apadn/filenest:1.4.0 --format '{{.Os}}/{{.Architecture}}'
 # linux/amd64
 
-docker run --rm --entrypoint sh <你的用户名>/filenest:1.4.0 -c 'uname -m'
+docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.4.0 -c 'uname -m'
 # x86_64
 ```
 
@@ -77,31 +77,31 @@ docker run --rm --entrypoint sh <你的用户名>/filenest:1.4.0 -c 'uname -m'
 
 ---
 
-## 发布到 Docker Hub
+## 发布到 GHCR
 
-镜像名必须带你的 Docker Hub 用户名（或组织名）才能推送：
+镜像名必须带 GHCR 命名空间才能推送：
 
 ```bash
-# 1. 登录
-docker login -u <你的用户名>
+# 1. 登录（密码用 GitHub PAT，需要 write:packages 权限）
+echo "$GHCR_TOKEN" | docker login ghcr.io -u apadn --password-stdin
 
-# 2. 打标签（版本号建议与 package.json 一致）
-docker tag filenest:latest <你的用户名>/filenest:1.4.0
-docker tag filenest:latest <你的用户名>/filenest:latest
+# 2. 打标签（版本号与 package.json 一致）
+docker tag filenest:latest ghcr.io/apadn/filenest:1.4.0
+docker tag filenest:latest ghcr.io/apadn/filenest:latest
 
 # 3. 推送
-docker push <你的用户名>/filenest:1.4.0
-docker push <你的用户名>/filenest:latest
+docker push ghcr.io/apadn/filenest:1.4.0
+docker push ghcr.io/apadn/filenest:latest
 ```
 
-> **仓库 Logo**：Docker Hub → 你的仓库 → Settings → Logo，上传 `release/icons/icon-512.png`（512×512）。
+> **可见性**：首次推送后包默认私有。GitHub → Packages → filenest → Package settings → Danger Zone → Change visibility 改成 Public，别人才能免登录 `docker pull`。
 
 推完后别人可以这样用：
 ```bash
 docker run -d --name filenest -p 8080:8080 \
   -v $(pwd)/data:/data \
   --restart unless-stopped \
-  <你的用户名>/filenest:latest
+  ghcr.io/apadn/filenest:latest
 ```
 
 > **多架构**：直接 `docker build` 出来的镜像只含当前机器架构（Apple Silicon 上是 `arm64`，Intel/大部分 NAS 上是 `amd64`）。若希望两种架构都能拉取，用 buildx 一次构建并推送：
@@ -109,7 +109,7 @@ docker run -d --name filenest -p 8080:8080 \
 > ```bash
 > docker buildx create --name fnbuilder --use
 > docker buildx build --platform linux/amd64,linux/arm64 \
->   -t <你的用户名>/filenest:1.4.0 -t <你的用户名>/filenest:latest \
+>   -t ghcr.io/apadn/filenest:1.4.0 -t ghcr.io/apadn/filenest:latest \
 >   --push .
 > ```
 >
@@ -117,17 +117,17 @@ docker run -d --name filenest -p 8080:8080 \
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）是 `docker save` 的产物，含 `xdxy/filenest:latest` 与 `xdxy/filenest:1.4.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
+`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）是 `docker save` 的产物，含 `ghcr.io/apadn/filenest:latest` 与 `ghcr.io/apadn/filenest:1.4.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
 
 ```bash
-# 导入（会得到 xdxy/filenest:latest 和 xdxy/filenest:1.4.0）
+# 导入（会得到 ghcr.io/apadn/filenest:latest 和 ghcr.io/apadn/filenest:1.4.0）
 docker load -i filenest-1.4.0-linux-amd64.tar
 
 # compose 里的 image 若写的是 filenest:latest，补一个本地别名即可
-docker tag xdxy/filenest:1.4.0 filenest:latest
+docker tag ghcr.io/apadn/filenest:1.4.0 filenest:latest
 ```
 
-> 打包时必须带着 `xdxy/` 命名空间 `docker save`，否则导入出来的镜像名会退化成不带用户名的 `filenest:1.4.0`。
+> 打包时必须带着 `ghcr.io/apadn/` 命名空间 `docker save`，否则导入出来的镜像名会退化成不带仓库前缀的 `filenest:1.4.0`。
 
 > 归档是 Docker 29 导出的 OCI 格式（`blobs/sha256/...` + `manifest.json`），`docker load` 需要 Docker 23+；更老的 Docker 请重新 `docker build`。归档内的 layer 已经是 gzip 压缩的 blob，再在外层 gzip 几乎不减小体积（66 MB → 65 MB），不必多此一举。
 
@@ -206,7 +206,7 @@ services:
 | `icon.svg` | 主图标（1024 矢量），favicon 与现代浏览器 |
 | `icon-small.svg` | 小尺寸专用版（去掉纸张、图形放大、圆角略小） |
 | `icon-1024.png` | 位图母版 |
-| `icon-512.png` / `icon-192.png` | PWA manifest、Docker Hub 仓库 Logo |
+| `icon-512.png` / `icon-192.png` | PWA manifest、GHCR / GitHub 仓库 Logo |
 | `icon-180.png` / `apple-touch-icon.png` | iOS「添加到主屏幕」 |
 | `icon-64.png` / `icon-32.png` | 浏览器标签页 |
 | `manifest.webmanifest` | PWA 清单（standalone、主题色、图标声明） |
@@ -305,4 +305,4 @@ npm start
 
 本项目以 [MIT 协议](LICENSE) 开源，可自由用于个人与商业用途。
 
-> 仓库中的 `release/`（镜像 tar、图标导出）不纳入版本控制，发布镜像请使用 Docker Hub / GitHub Releases。
+> 仓库中的 `release/`（镜像 tar、图标导出）不纳入版本控制，发布镜像请使用 GHCR / GitHub Releases。

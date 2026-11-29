@@ -1,9 +1,9 @@
 services:
   filenest:
     build: .
-    image: filenest:latest
+    image: ghcr.io/apadn/filenest:latest
     # 用已构建好的镜像（不从源码构建）时，注释掉上面的 build: . 并改成：
-    # image: <你的用户名>/filenest:1.0.0
+    # image: ghcr.io/apadn/filenest:1.4.0
     # 发布镜像为 linux/amd64；x86_64 主机无需指定，ARM 主机跑 amd64 镜像时才需要下面这行
     # platform: linux/amd64
     container_name: filenest
