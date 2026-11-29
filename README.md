@@ -79,13 +79,11 @@ docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.4.0 -c 'uname -m'
 
 ## 发布到 GHCR
 
-镜像名必须带 GHCR 命名空间才能推送：
-
 ```bash
 # 1. 登录（密码用 GitHub PAT，需要 write:packages 权限）
 echo "$GHCR_TOKEN" | docker login ghcr.io -u apadn --password-stdin
 
-# 2. 打标签（版本号与 package.json 一致）
+# 2. 打标签
 docker tag filenest:latest ghcr.io/apadn/filenest:1.4.0
 docker tag filenest:latest ghcr.io/apadn/filenest:latest
 
@@ -94,7 +92,7 @@ docker push ghcr.io/apadn/filenest:1.4.0
 docker push ghcr.io/apadn/filenest:latest
 ```
 
-> **可见性**：首次推送后包默认私有。GitHub → Packages → filenest → Package settings → Danger Zone → Change visibility 改成 Public，别人才能免登录 `docker pull`。
+> 首次推送后包默认私有，GitHub → Packages → filenest → Package settings 改成 Public，别人才能免登录拉取。
 
 推完后别人可以这样用：
 ```bash
@@ -104,7 +102,7 @@ docker run -d --name filenest -p 8080:8080 \
   ghcr.io/apadn/filenest:latest
 ```
 
-> **多架构**：直接 `docker build` 出来的镜像只含当前机器架构（Apple Silicon 上是 `arm64`，Intel/大部分 NAS 上是 `amd64`）。若希望两种架构都能拉取，用 buildx 一次构建并推送：
+> **多架构**：`docker build` 只出当前机器架构，要两种架构都能拉，用 buildx 一次构建并推送：
 >
 > ```bash
 > docker buildx create --name fnbuilder --use
@@ -113,23 +111,18 @@ docker run -d --name filenest -p 8080:8080 \
 >   --push .
 > ```
 >
-> `--push` 不能与 `-o`/`--load` 同时使用，多架构镜像只能推到 registry，无法保存成本地 tar。
+> 多架构镜像只能推到 registry，无法保存成本地 tar。
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）是 `docker save` 的产物，含 `ghcr.io/apadn/filenest:latest` 与 `ghcr.io/apadn/filenest:1.4.0` 两个标签，可以直接拷到 x86 机器上导入，无需 registry：
+`release/filenest-1.4.0-linux-amd64.tar`（约 66 MB）含 `1.4.0` 与 `latest` 两个标签，拷到 x86 机器上直接导入，无需 registry：
 
 ```bash
-# 导入（会得到 ghcr.io/apadn/filenest:latest 和 ghcr.io/apadn/filenest:1.4.0）
 docker load -i filenest-1.4.0-linux-amd64.tar
 
-# compose 里的 image 若写的是 filenest:latest，补一个本地别名即可
+# compose 里的 image 若写的是 filenest:latest，补一个本地别名
 docker tag ghcr.io/apadn/filenest:1.4.0 filenest:latest
 ```
-
-> 打包时必须带着 `ghcr.io/apadn/` 命名空间 `docker save`，否则导入出来的镜像名会退化成不带仓库前缀的 `filenest:1.4.0`。
-
-> 归档是 Docker 29 导出的 OCI 格式（`blobs/sha256/...` + `manifest.json`），`docker load` 需要 Docker 23+；更老的 Docker 请重新 `docker build`。归档内的 layer 已经是 gzip 压缩的 blob，再在外层 gzip 几乎不减小体积（66 MB → 65 MB），不必多此一举。
 
 ---
 
