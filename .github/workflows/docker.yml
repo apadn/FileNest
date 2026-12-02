@@ -34,7 +34,6 @@ jobs:
           images: ghcr.io/apadn/filenest
           tags: |
             type=semver,pattern={{version}}
-            type=sha,format=short,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=latest
 
       - uses: docker/build-push-action@v6

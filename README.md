@@ -79,17 +79,12 @@ docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.4.0 -c 'uname -m'
 
 ## 发布到 GHCR
 
+推 `v*` 标签由 Actions 构建并推送版本号与 `latest`。本地手动推：
+
 ```bash
-# 1. 登录（密码用 GitHub PAT，需要 write:packages 权限）
 echo "$GHCR_TOKEN" | docker login ghcr.io -u apadn --password-stdin
-
-# 2. 打标签
 docker tag filenest:latest ghcr.io/apadn/filenest:1.4.0
-docker tag filenest:latest ghcr.io/apadn/filenest:latest
-
-# 3. 推送
 docker push ghcr.io/apadn/filenest:1.4.0
-docker push ghcr.io/apadn/filenest:latest
 ```
 
 > 首次推送后包默认私有，GitHub → Packages → filenest → Package settings 改成 Public，别人才能免登录拉取。
