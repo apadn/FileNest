@@ -2,3 +2,5 @@
 # 导致镜像里的 shebang 失效（#!/bin/sh\r）。详见 Dockerfile 里的说明。
 *.sh text eol=lf
 docker-entrypoint.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

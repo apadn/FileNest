@@ -87,8 +87,6 @@ docker tag filenest:latest ghcr.io/apadn/filenest:1.4.0
 docker push ghcr.io/apadn/filenest:1.4.0
 ```
 
-> 首次推送后包默认私有，GitHub → Packages → filenest → Package settings 改成 Public，别人才能免登录拉取。
-
 推完后别人可以这样用：
 ```bash
 docker run -d --name filenest -p 8080:8080 \
