@@ -10,5 +10,7 @@ services:
       TZ: Asia/Shanghai
       PUID: '1000'
       PGID: '1000'
+      FILES_DIR: /storage
     volumes:
       - /volume1/docker/filenest:/data
+      - /volume1/downloads:/storage  # 宿主机目录
