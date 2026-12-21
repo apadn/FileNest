@@ -504,53 +504,127 @@ router.post(
 /* 搜索 / 容量                                                         */
 /* ------------------------------------------------------------------ */
 
+/* 搜索：只对命中的条目做 lstat，目录并行扫描；客户端断开时立即停止 */
+const SEARCH_MAX_DEPTH = 12;
+const SEARCH_DIR_CONCURRENCY = 8;
+
+function searchEntries({ base, baseRel, keyword, maxResults, signal }) {
+  const results = [];
+  const queue = [{ dir: base, rel: baseRel, depth: 0 }];
+  let active = 0;
+  let settled = false;
+  let truncated = false;
+  let aborted = Boolean(signal?.aborted);
+  let stopped = false;
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      resolve({ entries: results.slice(0, maxResults), truncated, aborted });
+    };
+    const onAbort = () => {
+      aborted = true;
+      stopped = true;
+      if (active === 0) finish();
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    if (aborted) return finish();
+
+    const schedule = () => {
+      if (stopped) {
+        if (active === 0) finish();
+        return;
+      }
+      while (active < SEARCH_DIR_CONCURRENCY && queue.length > 0) {
+        const job = queue.shift();
+        active += 1;
+        scan(job)
+          .catch(() => {})
+          .finally(() => {
+            active -= 1;
+            schedule();
+          });
+      }
+      if (active === 0 && queue.length === 0) finish();
+    };
+
+    const scan = async ({ dir, rel, depth }) => {
+      if (stopped) return;
+      let dirents;
+      try {
+        dirents = await fsp.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      if (stopped) return;
+
+      const matched = [];
+      for (const dirent of dirents) {
+        if (dirent.name.startsWith('.upload-')) continue;
+        if (dirent.isDirectory() && !dirent.isSymbolicLink()) {
+          if (depth < SEARCH_MAX_DEPTH) {
+            queue.push({ dir: path.join(dir, dirent.name), rel: path.posix.join(rel, dirent.name), depth: depth + 1 });
+          }
+        }
+        if (dirent.name.toLowerCase().includes(keyword)) matched.push(dirent);
+      }
+      if (matched.length === 0) return;
+
+      for (let i = 0; i < matched.length; i += STAT_CONCURRENCY) {
+        if (stopped) return;
+        const chunk = matched.slice(i, i + STAT_CONCURRENCY);
+        const batch = await Promise.all(chunk.map((dirent) => toEntry(dir, rel, dirent).catch(() => null)));
+        if (stopped) return;
+        for (const entry of batch) {
+          if (!entry) continue;
+          if (results.length >= maxResults) {
+            truncated = true;
+            stopped = true;
+            return;
+          }
+          results.push(entry);
+        }
+        if (results.length >= maxResults) {
+          truncated = true;
+          stopped = true;
+          return;
+        }
+      }
+    };
+
+    schedule();
+  });
+}
+
 router.get(
   '/search',
   asyncRoute(async (req, res) => {
     const keyword = String(req.query.q || '').trim().toLowerCase();
     const global = req.query.scope === 'global';
-    if (!keyword) return res.json({ entries: [], truncated: false, scope: global ? 'global' : 'current' });
+    const scope = global ? 'global' : 'current';
+    if (!keyword) return res.json({ entries: [], truncated: false, scope });
     const target = global ? '/' : req.query.path;
     const { real: base } = await safeResolve(config.filesDir, target);
-    const results = [];
-    const stack = [{ dir: base, rel: normalizeRel(target), depth: 0 }];
-    let truncated = false;
 
-    while (stack.length && !truncated) {
-      const { dir, rel, depth } = stack.pop();
-      if (depth > 12) continue;
-      let dirents = [];
-      try {
-        dirents = await fsp.readdir(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      const visible = dirents.filter((d) => !d.name.startsWith('.upload-'));
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.on('close', onClose);
 
-      for (let i = 0; i < visible.length; i += STAT_CONCURRENCY) {
-        const chunk = visible.slice(i, i + STAT_CONCURRENCY);
-        const batch = await Promise.all(chunk.map((dirent) => toEntry(dir, rel, dirent)));
-        for (const entry of batch) {
-          if (!entry) continue;
-          if (entry.name.toLowerCase().includes(keyword)) {
-            results.push(entry);
-            // 命中达到上限即停：此前只在 while 顶部判断，单层大目录会被静默截断而不上报
-            if (results.length >= config.maxSearchResults) {
-              truncated = true;
-              break;
-            }
-          }
-        }
-        if (truncated) break;
-        for (const dirent of chunk) {
-          if (dirent.isDirectory() && !dirent.isSymbolicLink()) {
-            stack.push({ dir: path.join(dir, dirent.name), rel: path.posix.join(rel, dirent.name), depth: depth + 1 });
-          }
-        }
-      }
-    }
+    const { entries, truncated, aborted } = await searchEntries({
+      base,
+      baseRel: normalizeRel(target),
+      keyword,
+      maxResults: config.maxSearchResults,
+      signal: controller.signal,
+    });
 
-    res.json({ entries: results.slice(0, config.maxSearchResults), truncated, scope: global ? 'global' : 'current' });
+    res.off('close', onClose);
+    if (aborted || req.destroyed) return;
+    res.json({ entries, truncated, scope });
   })
 );
 

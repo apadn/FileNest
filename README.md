@@ -26,7 +26,7 @@
 | 账号体系 | 登录、bcrypt 密码哈希、JWT 会话、登录限速；默认 `admin / admin`。**单用户设计，自助注册默认关闭**；用户名可在设置里改成任意名字，不锁定为 admin，避免被人猜到登录名 |
 | 两步验证 | 标准 TOTP（Google Authenticator、1Password、微软验证器等），绑定二维码 |
 | 预览 | 图片、视频（支持 Range 拖动进度）、音频、文本/代码、PDF |
-| 其他 | 搜索（当前目录 / 全局）、重命名、移动、复制、新建目录、存储用量、断点续传下载 |
+| 其他 | 搜索（当前目录 / 全局，支持按名称、时间、大小、类型排序）、重命名、移动、复制、新建目录、存储用量、断点续传下载 |
 
 支持解压：`zip` / `tar` / `tar.gz` / `tgz`（zip 内含 GBK 文件名会自动识别，不乱码）
 
@@ -46,7 +46,7 @@ docker compose up -d --build
 ### 直接用 Docker
 
 ```bash
-docker build -t filenest:latest -t ghcr.io/apadn/filenest:1.5.0 -t ghcr.io/apadn/filenest:latest .
+docker build -t filenest:latest -t ghcr.io/apadn/filenest:1.5.1 -t ghcr.io/apadn/filenest:latest .
 docker run -d --name filenest \
   -p 8080:8080 \
   -v $(pwd)/data:/data \
@@ -66,10 +66,10 @@ docker run -d --name filenest \
 验证镜像架构：
 
 ```bash
-docker inspect ghcr.io/apadn/filenest:1.5.0 --format '{{.Os}}/{{.Architecture}}'
+docker inspect ghcr.io/apadn/filenest:1.5.1 --format '{{.Os}}/{{.Architecture}}'
 # linux/amd64
 
-docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.5.0 -c 'uname -m'
+docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.5.1 -c 'uname -m'
 # x86_64
 ```
 
@@ -83,8 +83,8 @@ docker run --rm --entrypoint sh ghcr.io/apadn/filenest:1.5.0 -c 'uname -m'
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u apadn --password-stdin
-docker tag filenest:latest ghcr.io/apadn/filenest:1.5.0
-docker push ghcr.io/apadn/filenest:1.5.0
+docker tag filenest:latest ghcr.io/apadn/filenest:1.5.1
+docker push ghcr.io/apadn/filenest:1.5.1
 ```
 
 推完后别人可以这样用：
@@ -100,7 +100,7 @@ docker run -d --name filenest -p 8080:8080 \
 > ```bash
 > docker buildx create --name fnbuilder --use
 > docker buildx build --platform linux/amd64,linux/arm64 \
->   -t ghcr.io/apadn/filenest:1.5.0 -t ghcr.io/apadn/filenest:latest \
+>   -t ghcr.io/apadn/filenest:1.5.1 -t ghcr.io/apadn/filenest:latest \
 >   --push .
 > ```
 >
@@ -108,13 +108,13 @@ docker run -d --name filenest -p 8080:8080 \
 
 ### 离线分发（tar 包）
 
-`release/filenest-1.5.0-linux-amd64.tar`（约 66 MB）含 `1.5.0` 与 `latest` 两个标签，拷到 x86 机器上直接导入，无需 registry：
+`release/filenest-1.5.1-linux-amd64.tar`（约 66 MB）含 `1.5.1` 与 `latest` 两个标签，拷到 x86 机器上直接导入，无需 registry：
 
 ```bash
-docker load -i filenest-1.5.0-linux-amd64.tar
+docker load -i filenest-1.5.1-linux-amd64.tar
 
 # compose 里的 image 若写的是 filenest:latest，补一个本地别名
-docker tag ghcr.io/apadn/filenest:1.5.0 filenest:latest
+docker tag ghcr.io/apadn/filenest:1.5.1 filenest:latest
 ```
 
 ---

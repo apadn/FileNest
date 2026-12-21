@@ -113,9 +113,10 @@ export const api = {
   remove: (paths) => request('/api/files/delete', { method: 'POST', body: { paths } }),
   move: (from, to) => request('/api/files/move', { method: 'POST', body: { from, to } }),
   copy: (from, to) => request('/api/files/copy', { method: 'POST', body: { from, to } }),
-  search: (path, keyword, { global = false } = {}) =>
+  search: (path, keyword, { global = false, signal } = {}) =>
     request(
-      `/api/files/search${q(global ? '/' : path)}&q=${encodeURIComponent(keyword)}${global ? '&scope=global' : ''}`
+      `/api/files/search${q(global ? '/' : path)}&q=${encodeURIComponent(keyword)}${global ? '&scope=global' : ''}`,
+      { signal }
     ),
   storage: () => request('/api/files/storage'),
   text: (path) => request(`/api/files/text${q(path)}`),

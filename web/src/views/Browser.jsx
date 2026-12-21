@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Archive,
   Check,
+  ChevronDown,
   ChevronRight,
   Cloud,
   Copy,
@@ -39,6 +40,23 @@ import Settings from '../components/Settings.jsx';
 
 const VIEW_KEY = 'filenest.view';
 const SEARCH_SCOPE_KEY = 'filenest.searchScope';
+const SEARCH_SORT_KEY = 'filenest.searchSort';
+
+const SORT_FIELDS = ['name', 'mtime', 'size', 'kind'];
+const SORT_DEFAULT_ORDER = { name: 'asc', mtime: 'desc', size: 'desc', kind: 'asc' };
+const KIND_RANK = { folder: 0, image: 1, video: 2, audio: 3, pdf: 4, doc: 5, archive: 6, code: 7, text: 8, file: 9 };
+const searchNameCollator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+
+function compareByField(field, a, b) {
+  if (field === 'mtime') return (a.mtime || 0) - (b.mtime || 0);
+  if (field === 'size') return (a.size || 0) - (b.size || 0);
+  if (field === 'kind') {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    const diff = (KIND_RANK[a.kind] ?? 99) - (KIND_RANK[b.kind] ?? 99);
+    if (diff !== 0) return diff;
+  }
+  return searchNameCollator.compare(a.name, b.name);
+}
 const PREVIEWABLE = new Set(['image', 'video', 'audio', 'text', 'code', 'pdf']);
 
 function parentOf(path) {
@@ -93,9 +111,21 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       return 'current';
     }
   });
+  const [searchSort, setSearchSort] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SEARCH_SORT_KEY) || 'null');
+      if (raw && SORT_FIELDS.includes(raw.field)) {
+        return { field: raw.field, order: raw.order === 'desc' ? 'desc' : 'asc' };
+      }
+    } catch {
+      /* 忽略损坏的本地配置 */
+    }
+    return { field: 'name', order: SORT_DEFAULT_ORDER.name };
+  });
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState(null);
   const searchSeq = useRef(0);
+  const searchAbort = useRef(null);
   const [storage, setStorage] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -153,6 +183,8 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     else window.history.pushState(null, '', url);
     setPath(normalized);
     searchSeq.current += 1;
+    searchAbort.current?.abort();
+    searchAbort.current = null;
     setSearchResult(null);
     setSearching(false);
     setSearchOpen(false);
@@ -212,10 +244,17 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
    * 多选与批量操作都必须以用户看到的这份列表为准 —— 之前这里写死 data.entries，
    * 导致在搜索结果里多选后再批量操作时，选中的项对不上（只剩落在当前目录的那一个）。
    */
-  const entries = useMemo(
-    () => (searchResult ? searchResult.entries : data.entries),
-    [searchResult, data.entries]
-  );
+  const entries = useMemo(() => {
+    if (!searchResult) return data.entries;
+    const list = [...searchResult.entries];
+    const direction = searchSort.order === 'desc' ? -1 : 1;
+    list.sort((a, b) => {
+      const primary = compareByField(searchSort.field, a, b);
+      if (primary !== 0) return primary * direction;
+      return searchNameCollator.compare(a.name, b.name);
+    });
+    return list;
+  }, [searchResult, data.entries, searchSort]);
 
   const selectedEntries = useMemo(
     () => entries.filter((entry) => selected.has(entry.path)),
@@ -447,20 +486,54 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const runSearch = async (value, scope) => {
     const trimmed = value.trim();
     const seq = (searchSeq.current += 1);
+    searchAbort.current?.abort();
+    searchAbort.current = null;
     if (!trimmed) {
       setSearchResult(null);
       setSearching(false);
       return;
     }
+    const controller = new AbortController();
+    searchAbort.current = controller;
     setSearching(true);
     try {
-      const result = await api.search(path, trimmed, { global: scope === 'global' });
+      const result = await api.search(path, trimmed, { global: scope === 'global', signal: controller.signal });
       if (seq === searchSeq.current) setSearchResult(result);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       if (seq === searchSeq.current) toast(err.message, 'error');
     } finally {
-      if (seq === searchSeq.current) setSearching(false);
+      if (seq === searchSeq.current) {
+        setSearching(false);
+        searchAbort.current = null;
+      }
     }
+  };
+
+  const abortSearch = () => {
+    searchAbort.current?.abort();
+    searchAbort.current = null;
+  };
+
+  const updateSearchSort = (patch) => {
+    setSearchSort((current) => {
+      const next = { ...current, ...patch };
+      try {
+        localStorage.setItem(SEARCH_SORT_KEY, JSON.stringify(next));
+      } catch {
+        /* 隐私模式下忽略 */
+      }
+      return next;
+    });
+  };
+
+  const changeSortField = (field) => {
+    if (!SORT_FIELDS.includes(field) || field === searchSort.field) return;
+    updateSearchSort({ field, order: SORT_DEFAULT_ORDER[field] });
+  };
+
+  const toggleSortOrder = () => {
+    updateSearchSort({ order: searchSort.order === 'asc' ? 'desc' : 'asc' });
   };
 
   const changeSearchScope = (next) => {
@@ -478,6 +551,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   useEffect(() => {
     if (!searchOpen) {
       searchSeq.current += 1;
+      abortSearch();
       setSearchResult(null);
       setSearching(false);
       setKeyword('');
@@ -485,14 +559,15 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   }, [searchOpen]);
 
   useEffect(() => {
-    // 关键词或范围一变，之前仍在路上的搜索响应就作废
+    // 关键词或范围一变，之前仍在路上的搜索响应就作废，同时中断服务端遍历
     searchSeq.current += 1;
     if (!keyword.trim()) {
+      abortSearch();
       setSearchResult(null);
       setSearching(false);
       return undefined;
     }
-    const timer = setTimeout(() => runSearch(keyword, searchScope), 300);
+    const timer = setTimeout(() => runSearch(keyword, searchScope), 200);
     return () => clearTimeout(timer);
   }, [keyword, searchScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1129,12 +1204,49 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
           ) : null}
 
           {searchResult || searching ? (
-            <div className="section-title" style={{ marginBottom: 12 }}>
-              {searchScope === 'global' ? '全局搜索' : '搜索结果'}
-              {searching && !searchResult
-                ? ' · 搜索中…'
-                : ` · ${searchResult?.entries.length ?? 0} 项${searchResult?.truncated ? '（已截断）' : ''}`}
-              {searching && searchResult ? ' · 更新中…' : ''}
+            <div className="result-bar">
+              <div className="section-title">
+                {searchScope === 'global' ? '全局搜索' : '搜索结果'}
+                {searching && !searchResult
+                  ? ' · 搜索中…'
+                  : ` · ${searchResult?.entries.length ?? 0} 项${searchResult?.truncated ? '（已截断）' : ''}`}
+                {searching && searchResult ? ' · 更新中…' : ''}
+              </div>
+              {searchResult && searchResult.entries.length > 0 ? (
+                <div className="sort-bar" role="group" aria-label="搜索结果排序">
+                  <span className="sort-label">排序</span>
+                  <div className="sort-select-wrap">
+                    <select
+                      className="sort-select"
+                      value={searchSort.field}
+                      onChange={(event) => changeSortField(event.target.value)}
+                      aria-label="排序方式"
+                    >
+                      <option value="name">名称</option>
+                      <option value="mtime">修改时间</option>
+                      <option value="size">大小</option>
+                      <option value="kind">类型</option>
+                    </select>
+                    <ChevronDown size={13} />
+                  </div>
+                  <button
+                    type="button"
+                    className="sort-order"
+                    onClick={toggleSortOrder}
+                    title={searchSort.order === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'}
+                    aria-label={searchSort.order === 'asc' ? '升序，点击切换为降序' : '降序，点击切换为升序'}
+                  >
+                    <ArrowUp
+                      size={13}
+                      style={{
+                        transform: searchSort.order === 'desc' ? 'rotate(180deg)' : 'none',
+                        transition: 'transform 0.18s var(--ease)',
+                      }}
+                    />
+                    {searchSort.order === 'asc' ? '升序' : '降序'}
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
