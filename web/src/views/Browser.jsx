@@ -38,6 +38,7 @@ import Preview from '../components/Preview.jsx';
 import Settings from '../components/Settings.jsx';
 
 const VIEW_KEY = 'filenest.view';
+const SEARCH_SCOPE_KEY = 'filenest.searchScope';
 const PREVIEWABLE = new Set(['image', 'video', 'audio', 'text', 'code', 'pdf']);
 
 function parentOf(path) {
@@ -85,7 +86,16 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
   const [dragging, setDragging] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [searchScope, setSearchScope] = useState(() => {
+    try {
+      return localStorage.getItem(SEARCH_SCOPE_KEY) === 'global' ? 'global' : 'current';
+    } catch {
+      return 'current';
+    }
+  });
+  const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState(null);
+  const searchSeq = useRef(0);
   const [storage, setStorage] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -142,7 +152,9 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
     if (replace) window.history.replaceState(null, '', url);
     else window.history.pushState(null, '', url);
     setPath(normalized);
+    searchSeq.current += 1;
     setSearchResult(null);
+    setSearching(false);
     setSearchOpen(false);
     setKeyword('');
     setSelectMode(false);
@@ -432,35 +444,57 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
 
   /* ---------------- 搜索 ---------------- */
 
-  const runSearch = async (value) => {
+  const runSearch = async (value, scope) => {
     const trimmed = value.trim();
+    const seq = (searchSeq.current += 1);
     if (!trimmed) {
       setSearchResult(null);
+      setSearching(false);
       return;
     }
+    setSearching(true);
     try {
-      const result = await api.search(path, trimmed);
-      setSearchResult(result);
+      const result = await api.search(path, trimmed, { global: scope === 'global' });
+      if (seq === searchSeq.current) setSearchResult(result);
     } catch (err) {
-      toast(err.message, 'error');
+      if (seq === searchSeq.current) toast(err.message, 'error');
+    } finally {
+      if (seq === searchSeq.current) setSearching(false);
     }
+  };
+
+  const changeSearchScope = (next) => {
+    if (next === searchScope) return;
+    setSearchScope(next);
+    setSearchResult(null);
+    try {
+      localStorage.setItem(SEARCH_SCOPE_KEY, next);
+    } catch {
+      /* 隐私模式下忽略 */
+    }
+    if (next === 'global') setSearchOpen(true);
   };
 
   useEffect(() => {
     if (!searchOpen) {
+      searchSeq.current += 1;
       setSearchResult(null);
+      setSearching(false);
       setKeyword('');
     }
   }, [searchOpen]);
 
   useEffect(() => {
+    // 关键词或范围一变，之前仍在路上的搜索响应就作废
+    searchSeq.current += 1;
     if (!keyword.trim()) {
       setSearchResult(null);
+      setSearching(false);
       return undefined;
     }
-    const timer = setTimeout(() => runSearch(keyword), 320);
+    const timer = setTimeout(() => runSearch(keyword, searchScope), 300);
     return () => clearTimeout(timer);
-  }, [keyword]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [keyword, searchScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------------- 操作 ---------------- */
 
@@ -864,16 +898,17 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
           ) : null}
 
           {isMobile && searchOpen ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
-              <div className="search-field" style={{ flex: 1, width: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+              <div className="search-field" style={{ flex: 1, width: 'auto', minWidth: 0 }}>
                 <Search size={15} style={{ color: 'var(--text-3)', flex: '0 0 auto' }} />
                 <input
                   autoFocus
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
-                  placeholder="在当前目录中搜索…"
+                  placeholder={searchScope === 'global' ? '搜索所有目录…' : '在当前目录中搜索…'}
                 />
               </div>
+              <ScopeSwitch value={searchScope} onChange={changeSearchScope} />
               <button
                 type="button"
                 className="icon-btn"
@@ -908,19 +943,22 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
               </div>
 
               {!isMobile ? (
-                <div className="search-field">
-                  <Search size={15} style={{ color: 'var(--text-3)', flex: '0 0 auto' }} />
-                  <input
-                    ref={searchInputRef}
-                    value={keyword}
-                    onChange={(event) => {
-                      setKeyword(event.target.value);
-                      setSearchOpen(true);
-                    }}
-                    onFocus={() => setSearchOpen(true)}
-                    placeholder="搜索"
-                  />
-                </div>
+                <>
+                  <div className="search-field">
+                    <Search size={15} style={{ color: 'var(--text-3)', flex: '0 0 auto' }} />
+                    <input
+                      ref={searchInputRef}
+                      value={keyword}
+                      onChange={(event) => {
+                        setKeyword(event.target.value);
+                        setSearchOpen(true);
+                      }}
+                      onFocus={() => setSearchOpen(true)}
+                      placeholder={searchScope === 'global' ? '全局搜索' : '搜索当前目录'}
+                    />
+                  </div>
+                  <ScopeSwitch value={searchScope} onChange={changeSearchScope} />
+                </>
               ) : (
                 <button type="button" className="icon-btn" onClick={() => setSearchOpen(true)}>
                   <Search size={19} />
@@ -1090,9 +1128,13 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
             </div>
           ) : null}
 
-          {searchResult ? (
+          {searchResult || searching ? (
             <div className="section-title" style={{ marginBottom: 12 }}>
-              搜索结果 · {searchResult.entries.length} 项{searchResult.truncated ? '（已截断）' : ''}
+              {searchScope === 'global' ? '全局搜索' : '搜索结果'}
+              {searching && !searchResult
+                ? ' · 搜索中…'
+                : ` · ${searchResult?.entries.length ?? 0} 项${searchResult?.truncated ? '（已截断）' : ''}`}
+              {searching && searchResult ? ' · 更新中…' : ''}
             </div>
           ) : null}
 
@@ -1110,6 +1152,13 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
               {Array.from({ length: 10 }).map((_, index) => (
                 <div key={index} className="skeleton" style={{ height: 138 }} />
               ))}
+            </div>
+          ) : searchOpen && keyword.trim() && !searchResult ? (
+            <div className="empty">
+              <div className="spinner" style={{ width: 24, height: 24, borderWidth: 2.5 }} />
+              <div className="empty-sub">
+                {searchScope === 'global' ? '正在搜索所有目录…' : '正在搜索当前目录…'}
+              </div>
             </div>
           ) : showEmpty ? (
             <div className="empty">
@@ -1145,6 +1194,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                   focused={focused === entry.path}
                   selectMode={selectMode}
                   isMobile={isMobile}
+                  showLocation={Boolean(searchResult)}
                   onOpen={openEntry}
                   onSelect={handleSelect}
                   onMenu={openMenuFor}
@@ -1161,6 +1211,7 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
                   focused={focused === entry.path}
                   selectMode={selectMode}
                   isMobile={isMobile}
+                  showLocation={Boolean(searchResult)}
                   onOpen={openEntry}
                   onSelect={handleSelect}
                   onMenu={openMenuFor}
@@ -1391,6 +1442,35 @@ export default function Browser({ user, site, onLogout, theme, setTheme, onUserU
       { label: '退出多选', icon: <Close size={15} />, onClick: exitSelectMode },
     ];
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 搜索范围切换：当前目录 / 全局                                        */
+/* ------------------------------------------------------------------ */
+
+function ScopeSwitch({ value, onChange }) {
+  return (
+    <div className="scope-switch" role="group" aria-label="搜索范围">
+      <button
+        type="button"
+        className={value === 'current' ? 'on' : ''}
+        onClick={() => onChange('current')}
+        title="仅搜索当前目录及其子目录"
+        aria-pressed={value === 'current'}
+      >
+        当前目录
+      </button>
+      <button
+        type="button"
+        className={value === 'global' ? 'on' : ''}
+        onClick={() => onChange('global')}
+        title="搜索所有目录"
+        aria-pressed={value === 'global'}
+      >
+        全局
+      </button>
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------ */

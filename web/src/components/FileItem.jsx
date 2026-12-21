@@ -14,6 +14,12 @@ function metaText(entry) {
   return formatBytes(entry.size);
 }
 
+/* 搜索结果里展示所在目录，全局搜索时能直接看出文件来自哪里 */
+function locationText(entry) {
+  const idx = entry.path.lastIndexOf('/');
+  return idx <= 0 ? '/' : entry.path.slice(0, idx);
+}
+
 function useItemHandlers(entry, { onOpen, onSelect, onMenu, isMobile, selectMode }) {
   const long = useLongPress((event) => {
     onMenu?.(entry, event?.touches?.[0] || event);
@@ -56,7 +62,7 @@ function Tick({ selected }) {
   );
 }
 
-export const FileCard = memo(function FileCard({ entry, selected, focused, selectMode, isMobile, ...handlers }) {
+export const FileCard = memo(function FileCard({ entry, selected, focused, selectMode, isMobile, showLocation, ...handlers }) {
   const bind = useItemHandlers(entry, { ...handlers, isMobile, selectMode });
 
   return (
@@ -82,11 +88,16 @@ export const FileCard = memo(function FileCard({ entry, selected, focused, selec
         {entry.name}
       </div>
       <div className="card-meta">{metaText(entry)}</div>
+      {showLocation ? (
+        <div className="card-loc" title={locationText(entry)}>
+          {locationText(entry)}
+        </div>
+      ) : null}
     </div>
   );
 });
 
-export const FileRow = memo(function FileRow({ entry, selected, focused, selectMode, isMobile, ...handlers }) {
+export const FileRow = memo(function FileRow({ entry, selected, focused, selectMode, isMobile, showLocation, ...handlers }) {
   const bind = useItemHandlers(entry, { ...handlers, isMobile, selectMode });
 
   return (
@@ -111,6 +122,7 @@ export const FileRow = memo(function FileRow({ entry, selected, focused, selectM
         </div>
         <div className="row-sub">
           {metaText(entry)} · {formatTime(entry.mtime)}
+          {showLocation ? <span className="row-loc"> · {locationText(entry)}</span> : null}
         </div>
       </div>
     </div>

@@ -508,10 +508,12 @@ router.get(
   '/search',
   asyncRoute(async (req, res) => {
     const keyword = String(req.query.q || '').trim().toLowerCase();
-    if (!keyword) return res.json({ entries: [], truncated: false });
-    const { real: base } = await safeResolve(config.filesDir, req.query.path);
+    const global = req.query.scope === 'global';
+    if (!keyword) return res.json({ entries: [], truncated: false, scope: global ? 'global' : 'current' });
+    const target = global ? '/' : req.query.path;
+    const { real: base } = await safeResolve(config.filesDir, target);
     const results = [];
-    const stack = [{ dir: base, rel: normalizeRel(req.query.path), depth: 0 }];
+    const stack = [{ dir: base, rel: normalizeRel(target), depth: 0 }];
     let truncated = false;
 
     while (stack.length && !truncated) {
@@ -548,7 +550,7 @@ router.get(
       }
     }
 
-    res.json({ entries: results.slice(0, config.maxSearchResults), truncated });
+    res.json({ entries: results.slice(0, config.maxSearchResults), truncated, scope: global ? 'global' : 'current' });
   })
 );
 
